@@ -1628,6 +1628,7 @@ class RepoItem:
     readme_excerpt: str = ""
     latest_release: dict[str, str] | None = None
     recent_prs: list[dict[str, str]] = field(default_factory=list)
+    activity_flag: str = "active"  # "active" | "maintenance_only" | "stale_code"
     search_rank: int = 0
     score: float = 0.0
 
@@ -1681,6 +1682,39 @@ def clean_readme(text: str | None, max_chars: int = 650) -> str:
     if len(joined) <= max_chars:
         return joined
     return joined[: max_chars - 1].rstrip() + "…"
+
+
+MAINTENANCE_PR_EXTRA_RE = re.compile(
+    r"^(?:deps|ci|build|chore|style|revert)(?:\([^)]*\))?!?:\s*|^revert\s+[\"']|\b(?:typo|sponsor|badge|readme)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_maintenance_only_pr(title: str) -> bool:
+    return bool(
+        RECENT_PR_NOISE_RE.search(title)
+        or LOW_SIGNAL_DOCS_RE.match(title)
+        or MAINTENANCE_PR_EXTRA_RE.search(title)
+    )
+
+
+def _assess_repo_activity(
+    created_at: str,
+    latest_release: dict[str, str] | None,
+    substantive_recent_prs: int,
+    total_non_bot_prs: int,
+    today: dt.date | None = None,
+) -> str:
+    """Flag older repos that coast on legacy stars with no substantive code PRs or releases in 180d."""
+    now = today or dt.date.today()
+    cutoff = (now - dt.timedelta(days=180)).isoformat()
+    if created_at and created_at >= cutoff:
+        return "active"
+    if substantive_recent_prs > 0:
+        return "active"
+    if latest_release and (latest_release.get("date") or "") >= cutoff:
+        return "active"
+    return "maintenance_only" if total_non_bot_prs > 0 else "stale_code"
 
 
 def _fetch_repo_enrichment(item: RepoItem) -> str | None:
@@ -1737,30 +1771,39 @@ def _fetch_repo_enrichment(item: RepoItem) -> str | None:
 
     # Recent non-bot merged PRs (ordered by UPDATED_AT DESC; prefer substantive PRs over deps/release chores)
     prs_raw = (repo_data.get("pullRequests") or {}).get("nodes") or []
+    cutoff_180d = (dt.date.today() - dt.timedelta(days=180)).isoformat()
     recent: list[dict[str, str]] = []
     fallback_chores: list[dict[str, str]] = []
+    total_non_bot_prs = 0
+    substantive_recent_prs = 0
     for pr in prs_raw:
         if not pr or not pr.get("url"):
             continue
         author = (pr.get("author") or {}).get("login")
         if is_bot(author):
             continue
+        total_non_bot_prs += 1
         title = pr.get("title") or ""
+        merged_day = (pr.get("mergedAt") or "")[:10]
+        if merged_day >= cutoff_180d and not _is_maintenance_only_pr(title):
+            substantive_recent_prs += 1
         entry = {
             "number": str(pr.get("number") or ""),
             "title": title,
             "url": pr.get("url") or "",
-            "merged_at": (pr.get("mergedAt") or "")[:10],
+            "merged_at": merged_day,
         }
         if RECENT_PR_NOISE_RE.search(title):
             fallback_chores.append(entry)
             continue
-        recent.append(entry)
-        if len(recent) >= 3:
-            break
+        if len(recent) < 3:
+            recent.append(entry)
     if len(recent) < 3 and fallback_chores:
         recent.extend(fallback_chores[: 3 - len(recent)])
     item.recent_prs = recent
+    item.activity_flag = _assess_repo_activity(
+        item.created_at, item.latest_release, substantive_recent_prs, total_non_bot_prs
+    )
     return None
 
 
@@ -1783,7 +1826,13 @@ def compute_repo_score(item: RepoItem) -> float:
         except ValueError:
             pass
 
-    return round(relevance_score + stars_score + lang_bonus + freshness_score, 2)
+    activity_penalty = 0.0
+    if item.activity_flag == "maintenance_only":
+        activity_penalty = -4.5
+    elif item.activity_flag == "stale_code":
+        activity_penalty = -3.5
+
+    return round(relevance_score + stars_score + lang_bonus + freshness_score + activity_penalty, 2)
 
 
 def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoItem]]:
@@ -1887,18 +1936,27 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
 
     if args.sort == "relevance":
         items.sort(key=lambda it: (it.score, it.stars), reverse=True)
+        enrich_pool = items[: min(len(items), args.top + 3)]
     else:
         items.sort(key=lambda it: it.search_rank)
-    top_items = items[: args.top]
+        enrich_pool = items[: args.top]
 
     warnings: list[str] = []
-    if top_items:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(top_items))) as pool:
-            futs = [pool.submit(_fetch_repo_enrichment, it) for it in top_items]
+    if enrich_pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(enrich_pool))) as pool:
+            futs = [pool.submit(_fetch_repo_enrichment, it) for it in enrich_pool]
             for fut in futs:
                 warn = fut.result()
                 if warn:
                     warnings.append(warn)
+
+    if args.sort == "relevance":
+        for it in enrich_pool:
+            it.score = compute_repo_score(it)
+        enrich_pool.sort(key=lambda it: (it.score, it.stars), reverse=True)
+        top_items = enrich_pool[: args.top]
+    else:
+        top_items = enrich_pool
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     meta = {
@@ -1949,7 +2007,8 @@ def format_repos_markdown(meta: dict[str, Any], items: list[RepoItem]) -> str:
 
     for idx, it in enumerate(items, start=1):
         lines.append("")
-        lines.append(f"## {idx}. [{it.repo} ★{it.stars} | ⑂{it.forks} | {it.language} | {it.license_id}]")
+        flag_tag = f" [{it.activity_flag.replace('_', '-')}]" if it.activity_flag != "active" else ""
+        lines.append(f"## {idx}. [{it.repo} ★{it.stars} | ⑂{it.forks} | {it.language} | {it.license_id}]{flag_tag}")
         topic_str = f" | **Topics**: `{', '.join(it.topics)}`" if it.topics else ""
         lines.append(
             f"- **Repo**: {it.url} | **Created**: `{it.created_at}` | **Last Push**: `{it.pushed_at}`{topic_str}"
@@ -1988,6 +2047,7 @@ def serialize_repo_item(it: RepoItem) -> dict[str, Any]:
         "root_entries": it.root_entries,
         "latest_release": it.latest_release,
         "recent_prs": it.recent_prs,
+        "activity_flag": it.activity_flag,
         "readme_excerpt": it.readme_excerpt,
     }
 

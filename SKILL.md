@@ -11,7 +11,7 @@ Retrieve high-signal, low-token GitHub project comparisons or PR-level engineeri
 
 1. **`repos` mode (Project Discovery, Landscape & Broad Best-Practice Anchoring)** — Use for mature/popular projects, tool selection, or broad architecture/pattern questions (e.g. "最近热门的 harness 项目", "LLM-as-a-Judge 开源方案"):
    - **Mature benchmarks**: default `--since 6m --min-stars 100` (active pushes, non-awesome/non-fork).
-   - **Newly emerging / trending ("最近热门/新项目")**: pass `--created-since 3m` or `--created-since 6m` with a lower `--min-stars 50` (and optional `--sort stars` or `--lang Python`).
+   - **Newly emerging / trending ("最近热门/新项目") or fast-evolving ecosystems (e.g. AGY plugins, new frameworks)**: prefer `--created-since 3m` or `--created-since 6m` with `--min-stars 50` (and optional `--sort stars` or `--lang Python`) so legacy megarepos do not crowd out native new tools.
    - Note: `repos` uses heuristic ranking when `--sort relevance` (default) and preserves GitHub order when `--sort stars|updated` is explicit.
 2. **`prs` mode (Bugfix, Library Behavior & Implementation Drill-Down)** — Use when debugging a library issue, verifying behavior, or inspecting a specific repo's merged fix:
    - Prefer `--repo owner/name` or `--org orgname` (auto-sets `--min-stars 0`; cross-repo default is `--min-stars 100`).
@@ -20,7 +20,7 @@ Retrieve high-signal, low-token GitHub project comparisons or PR-level engineeri
 ## Hard Rules
 
 1. **Concise English terms + `--phrase`**: GitHub Search is literal. Translate Chinese/conversational requests into 2–4 English engineering keywords; wrap exact multi-word/hyphenated phrases with `--phrase` (safe across `cmd.exe`, PowerShell, and Bash).
-2. **Engineering substance & relevance gate (0-adoption allowed)**: Drop tangential PRs, tutorial/course repos, or README-only wrappers lacking real source layout + active non-bot merged PRs/releases—never pad Top 5. Cite exact URLs, stars/dates, and separate **verified GitHub evidence** from **your own inference**.
+2. **Engineering substance & relevance gate (0-adoption allowed)**: Drop tangential PRs, tutorial/course repos, README-only wrappers lacking real source layout, `[maintenance-only]` / `[stale-code]` legacy repos coasting on old stars without recent substantive PRs/releases, and generic cross-tool megarepos when the user asked for ecosystem-native tools—never pad Top 5. Cite exact URLs, stars/dates, and separate **verified GitHub evidence** from **your own inference**.
 3. **Hard call ceiling**: **At most 2 CLI calls per turn total** (covering retries on <2 relevant hits and combined `repos` -> `prs` drill-down). Start with `--top 5`.
 
 ## CLI Invocation

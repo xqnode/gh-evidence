@@ -350,6 +350,59 @@ class TestScoringAndNoiseFiltering(unittest.TestCase):
         self.assertEqual(item.root_entries[1], "pyproject.toml")
         # Substantive PR #8 comes first; bot PR #7 excluded; chores #10/#9 backfill remaining 2 slots
         self.assertEqual([p["number"] for p in item.recent_prs], ["8", "10", "9"])
+        self.assertEqual(item.activity_flag, "active")
+
+    def test_stale_legacy_repo_flagged_and_demoted_in_relevance_rerank(self) -> None:
+        today = dt.date.today()
+        old_created = (today - dt.timedelta(days=500)).isoformat()
+        old_rel = {"tag": "v1.0.0", "date": (today - dt.timedelta(days=300)).isoformat(), "summary": ""}
+        recent_rel = {"tag": "v2.0.0", "date": (today - dt.timedelta(days=10)).isoformat(), "summary": ""}
+
+        # Legacy repo with only maintenance PRs and old release -> maintenance_only
+        self.assertEqual(
+            ge._assess_repo_activity(old_created, old_rel, substantive_recent_prs=0, total_non_bot_prs=3, today=today),
+            "maintenance_only",
+        )
+        # Legacy repo with recent release (e.g. direct-push maintainer) -> stays active
+        self.assertEqual(
+            ge._assess_repo_activity(old_created, recent_rel, substantive_recent_prs=0, total_non_bot_prs=0, today=today),
+            "active",
+        )
+        # Newly created repo (<180d) -> stays active
+        new_created = (today - dt.timedelta(days=30)).isoformat()
+        self.assertEqual(
+            ge._assess_repo_activity(new_created, None, substantive_recent_prs=0, total_non_bot_prs=0, today=today),
+            "active",
+        )
+
+        # In relevance mode, 16k-star maintenance_only repo is demoted below 3k-star active repo
+        stale_legacy = ge.RepoItem(
+            repo="old/webui",
+            url="https://github.com/old/webui",
+            description="Legacy UI",
+            stars=16600,
+            forks=2000,
+            language="Python",
+            license_id="MIT",
+            created_at=old_created,
+            pushed_at=today.isoformat(),
+            activity_flag="maintenance_only",
+            search_rank=1,
+        )
+        active_repo = ge.RepoItem(
+            repo="new/stealth-mcp",
+            url="https://github.com/new/stealth-mcp",
+            description="Active MCP",
+            stars=3400,
+            forks=400,
+            language="Python",
+            license_id="MIT",
+            created_at=old_created,
+            pushed_at=today.isoformat(),
+            activity_flag="active",
+            search_rank=3,
+        )
+        self.assertLess(ge.compute_repo_score(stale_legacy), ge.compute_repo_score(active_repo))
 
 
 class TestQueryParsingAndLaneLimits(unittest.TestCase):
@@ -658,6 +711,7 @@ class TestCliAndJsonContract(unittest.TestCase):
             "root_entries",
             "latest_release",
             "recent_prs",
+            "activity_flag",
             "readme_excerpt",
         ):
             self.assertIn(key, row)
