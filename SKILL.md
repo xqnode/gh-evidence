@@ -10,9 +10,9 @@ Retrieve high-signal, low-token GitHub project comparisons or PR-level engineeri
 ## Mode Routing
 
 1. **`repos` mode (Project Discovery, Landscape & Broad Best-Practice Anchoring)** — Use for mature/popular projects, tool selection, or broad architecture/pattern questions (e.g. "最近热门的 harness 项目", "LLM-as-a-Judge 开源方案"):
-   - **Mature benchmarks**: default `--since 6m --min-stars 100` (active pushes, non-awesome/non-fork).
-   - **Newly emerging / trending ("最近热门/新项目") or fast-evolving ecosystems (e.g. AGY plugins, new frameworks)**: prefer `--created-since 3m` or `--created-since 6m` with `--min-stars 50` (and optional `--sort stars` or `--lang Python`) so legacy megarepos do not crowd out native new tools.
-   - Note: `repos` uses heuristic ranking when `--sort relevance` (default) and preserves GitHub order when `--sort stars|updated` is explicit.
+   - **Mature / full-lifecycle benchmarks**: default `--since 6m --min-stars 100` (active pushes, non-awesome/non-fork); keeps active high-star repos regardless of creation age while `[maintenance-only]` / `[stale-code]` flags expose legacy repos coasting on old stars.
+   - **Newly emerging / fast-evolving ecosystems ("最近热门/新项目", e.g. AGY plugins)**: pair 2 complementary calls within the 2-call ceiling — (a) `--since 6m --sort stars` so active 6–12m high-star tools are not cut off by age, and (b) `--created-since 6m --min-stars 50 --sort stars` to surface newly created native projects.
+   - Note: `repos` uses heuristic ranking (with stale-repo demotion) when `--sort relevance` (default) and preserves GitHub order when `--sort stars|updated` is explicit.
 2. **`prs` mode (Bugfix, Library Behavior & Implementation Drill-Down)** — Use when debugging a library issue, verifying behavior, or inspecting a specific repo's merged fix:
    - Prefer `--repo owner/name` or `--org orgname` (auto-sets `--min-stars 0`; cross-repo default is `--min-stars 100`).
    - For broad architecture questions, anchor on canonical repos via `repos` first before drilling down with `prs --repo owner/name`.

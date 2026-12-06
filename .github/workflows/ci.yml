@@ -25,4 +25,4 @@ jobs:
       - name: Lint with ruff
         uses: astral-sh/ruff-action@v3
         with:
-          args: check gh_evidence.py tests/test_gh_evidence.py
+          args: check
