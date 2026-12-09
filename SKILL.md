@@ -1,6 +1,6 @@
 ---
 name: gh-evidence
-description: Dual-mode GitHub search & engineering analysis CLI (/gh-evidence): (1) `repos` discovers and compares active, non-awesome engineering repositories with README, root layout, latest releases, and recent merged PRs; (2) `prs` drills into Merged PRs, PR-closed Issues, maintainer notes, and compact core diffs. 检索并分析 GitHub 热门/成熟工程项目、横向选型对比，或下钻查库 Bug 真实修复 PR（/gh-evidence）。Do NOT use for local git ops, inspecting a single known URL, or pure official-docs lookup.
+description: Dual-mode GitHub search & engineering analysis CLI (/gh-evidence): (1) `repos` discovers and compares active engineering repos, practical plugins/tools, or (when explicitly requested) courses/learning repos with README, root layout, latest releases, and recent merged PRs; (2) `prs` drills into Merged PRs, PR-closed Issues, maintainer notes, and compact core diffs. 当用户用自然语言或模糊需求在 GitHub 找实用插件、好用工具、硬核开源项目、课程/资料仓、横向选型对比，或下钻查库 Bug 真实修复 PR 时自动触发（/gh-evidence）。Do NOT use for local git ops, inspecting a single known URL, or pure official-docs lookup.
 ---
 
 # GitHub Search & Evidence Analysis (`gh-evidence`)
@@ -9,9 +9,10 @@ Retrieve high-signal, low-token GitHub project comparisons or PR-level engineeri
 
 ## Mode Routing
 
-1. **`repos` mode (Project Discovery, Landscape & Broad Best-Practice Anchoring)** — Use for mature/popular projects, tool selection, or broad architecture/pattern questions (e.g. "最近热门的 harness 项目", "LLM-as-a-Judge 开源方案"):
-   - **Mature / full-lifecycle benchmarks**: default `--since 6m --min-stars 100` (active pushes, non-awesome/non-fork); keeps active high-star repos regardless of creation age while `[maintenance-only]` / `[stale-code]` flags expose legacy repos coasting on old stars.
-   - **Newly emerging / fast-evolving ecosystems ("最近热门/新项目", e.g. AGY plugins)**: keep the role keyword in the query (e.g. `antigravity plugin`, not bare `antigravity`), and pair 2 complementary calls within the 2-call ceiling — (a) `--since 6m --sort stars` so active 6–12m high-star plugins are not cut off by age, and (b) `--created-since 6m --min-stars 50 --sort stars` to surface newly created native plugins (including abbreviation- or capability-named repos). Only use `<ecosystem> in:name` when searching standalone ecosystem utilities and bare queries are drowned by cross-tool megarepos.
+1. **`repos` mode (Project Discovery, Landscape & Broad Best-Practice Anchoring)** — Use for popular/practical tools, plugins, course repos, tool selection, or broad architecture questions:
+   - **High-star baseline + mid/low-star & synonym recall (2-call pairing)**: Call 1 anchors high-star consensus with mainstream English terms (`--since 6m --min-stars 100`, or `--sort stars` when ranking top tools). Call 2 pivots to synonyms/abbreviations/pain-point terms to avoid literal-search blind spots: for emerging ecosystems (e.g. AGY plugins), keep the role keyword and pair `--created-since 6m --min-stars 50 --sort stars`; for niche or vague needs (or when Call 1 is thin/generic), lower to `--min-stars 10 --since 6m --sort relevance` and rely on root layout, releases, `Last Push`, and recent merged PRs to filter out toys (do not auto-drop solo low-star tools flagged `[stale-code]` solely for pushing to `main` without PRs/releases when `Last Push` is recent). Only use `<ecosystem> in:name` when bare queries are drowned by cross-tool megarepos.
+   - **Courses / tutorials / learning repos**: excluded by default; ONLY when the user explicitly asks for courses, tutorials, or learning materials, pass `--include-lists --sort stars` and judge substance by curriculum/README depth and `Last Push` (not code PRs/releases).
+   - **Optional 1-shot Web Search bridge**: NOT mandatory (skip for clear, specific engineering queries). ONLY when the request is inherently vague or seeks practical plugins/tools/courses, run at most 1 `search_web` query for community mentions (Reddit, HN, technical blogs) alongside Call 1 or before Call 2 so Call 2 can verify discovered names/terms via CLI; label any unverified web-only lead as **unverified community lead**.
    - Note: `repos` uses heuristic ranking (with stale-repo demotion) when `--sort relevance` (default) and preserves GitHub order when `--sort stars|updated` is explicit.
 2. **`prs` mode (Bugfix, Library Behavior & Implementation Drill-Down)** — Use when debugging a library issue, verifying behavior, or inspecting a specific repo's merged fix:
    - Prefer `--repo owner/name` or `--org orgname` (auto-sets `--min-stars 0`; cross-repo default is `--min-stars 100`).
@@ -19,9 +20,9 @@ Retrieve high-signal, low-token GitHub project comparisons or PR-level engineeri
 
 ## Hard Rules
 
-1. **Concise English terms + `--phrase`**: GitHub Search is literal. Translate Chinese/conversational requests into 2–4 English engineering keywords; wrap exact multi-word/hyphenated phrases with `--phrase` (safe across `cmd.exe`, PowerShell, and Bash).
-2. **Engineering substance & relevance gate (0-adoption allowed)**: Drop tangential PRs, tutorial/course repos, README-only wrappers lacking real source layout, `[maintenance-only]` / `[stale-code]` legacy repos coasting on old stars without recent substantive PRs/releases, and generic cross-tool megarepos when the user asked for ecosystem-native tools—never pad Top 5. Cite exact URLs, stars/dates, and separate **verified GitHub evidence** from **your own inference**.
-3. **Hard call ceiling**: **At most 2 CLI calls per turn total** (covering retries on <2 relevant hits and combined `repos` -> `prs` drill-down). Start with `--top 5`.
+1. **Concise English terms + `--phrase`**: GitHub Search is literal. Translate Chinese/conversational requests into 2–4 English engineering keywords (retain native Chinese terms in Call 2 only when targeting Chinese-ecosystem tools or Chinese-language courses); wrap exact multi-word/hyphenated phrases with `--phrase` (safe across `cmd.exe`, PowerShell, and Bash).
+2. **Engineering substance & relevance gate (0-adoption allowed)**: Drop tangential PRs, generic cross-tool megarepos when ecosystem-native tools are requested, and tutorial/course repos unless explicitly asked for courses. For software/tool repos, also drop README-only wrappers lacking real source layout and `[maintenance-only]` / `[stale-code]` legacy repos coasting on old stars without recent substantive PRs/releases (except active solo low-star tools with recent `Last Push`). Never pad Top 5. Cite exact URLs, stars/dates, and separate **verified GitHub evidence**, **unverified community leads (from `search_web`)**, and **your own inference**.
+3. **Hard call ceiling**: **At most 2 CLI calls per turn total** (covering synonym/low-star follow-ups and `repos` -> `prs` drill-down) + **at most 1 optional `search_web` call** for vague/community discovery. Start with `--top 5`.
 
 ## CLI Invocation
 
@@ -31,6 +32,9 @@ gh-evidence repos "agent harness" --since 6m --top 5
 
 # Newly emerging repos created in the last 6 months
 gh-evidence repos "agent harness" --created-since 6m --min-stars 50 --sort stars --top 5
+
+# Courses / tutorials / curated learning repos (only when explicitly requested)
+gh-evidence repos "system design course" --include-lists --since 12m --min-stars 100 --sort stars --top 5
 
 # Drill into a specific repo's merged PRs & core diffs
 gh-evidence prs "structured output" --repo pydantic/pydantic-ai --top 5
