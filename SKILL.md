@@ -43,6 +43,9 @@ gh-evidence prs "structured output" --repo pydantic/pydantic-ai --top 5
 gh-evidence prs --phrase "llm-as-a-judge" rubric --since 18m --top 5
 ```
 
+- **Flags (`repos`)**: `--phrase`, `--org`, `--lang`, `--min-stars` (def `100`, `0` w/ `--org`), `--since` (def `6m`), `--created-since`, `--sort {relevance,stars,updated}`, `--top` (def `5`), `--candidates` (def `25`, max `40`), `--include-lists`, `--format {md,json}` (star range via `--min-stars 0` + `stars:MIN..MAX` in query).
+- **Flags (`prs`)**: `--phrase`, `--repo`, `--org`, `--kind {all,pr,issue}`, `--match-in {title-body,title,all}`, `--sort {auto,relevance,interactions,reactions,updated}`, `--min-stars`, `--since`, `--top`, `--candidates`, `--max-diff-lines` (def `30`), `--no-diff`, `--format {md,json}`.
+
 If `gh-evidence` is not in `PATH`, invoke `python <skill-dir>/gh_evidence.py ...` where `<skill-dir>` is the directory containing this loaded `SKILL.md` (not `cwd`).
 
 ## Response & Degradation Contract
