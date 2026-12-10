@@ -2008,10 +2008,12 @@ def format_repos_markdown(meta: dict[str, Any], items: list[RepoItem]) -> str:
     for idx, it in enumerate(items, start=1):
         lines.append("")
         flag_tag = f" [{it.activity_flag.replace('_', '-')}]" if it.activity_flag != "active" else ""
-        lines.append(f"## {idx}. [{it.repo} ★{it.stars} | ⑂{it.forks} | {it.language} | {it.license_id}]{flag_tag}")
+        lines.append(
+            f"## {idx}. [{it.repo}]({it.url}) (★{it.stars} | ⑂{it.forks} | {it.language} | {it.license_id}){flag_tag}"
+        )
         topic_str = f" | **Topics**: `{', '.join(it.topics)}`" if it.topics else ""
         lines.append(
-            f"- **Repo**: {it.url} | **Created**: `{it.created_at}` | **Last Push**: `{it.pushed_at}`{topic_str}"
+            f"- **Created**: `{it.created_at}` | **Last Push**: `{it.pushed_at}`{topic_str}"
         )
         if it.description:
             lines.append(f"- **Pitch**: {it.description}")
@@ -2024,7 +2026,7 @@ def format_repos_markdown(meta: dict[str, Any], items: list[RepoItem]) -> str:
         if it.recent_prs:
             lines.append("- **Recent Merged PRs**:")
             for pr in it.recent_prs:
-                lines.append(f"  - `#{pr['number']}` ({pr['merged_at']}): {pr['title']} ({pr['url']})")
+                lines.append(f"  - [#{pr['number']}]({pr['url']}) ({pr['merged_at']}): {pr['title']}")
         if it.readme_excerpt:
             lines.append(f"- **README Extract**: {it.readme_excerpt}")
 

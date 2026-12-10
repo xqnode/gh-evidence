@@ -853,6 +853,57 @@ class TestCliAndJsonContract(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("--created-since", proc.stdout)
 
+    def test_format_repos_markdown_uses_clickable_short_links(self) -> None:
+        meta = {
+            "query": "agent eval",
+            "org": None,
+            "min_stars": 100,
+            "since": "2026-06-01",
+            "created_since": None,
+            "lang": "python",
+            "elapsed_ms": 120,
+            "stats": {
+                "candidates": 5,
+                "total_matches": 10,
+                "filtered_lists_or_books": 0,
+                "filtered_inactive_or_empty": 0,
+            },
+            "warnings": [],
+        }
+        item = ge.RepoItem(
+            repo="NVIDIA/SkillEvaluator",
+            url="https://github.com/NVIDIA/SkillEvaluator",
+            description="Agent skill evaluation framework",
+            stars=4916,
+            forks=120,
+            language="Python",
+            license_id="Apache-2.0",
+            created_at="2026-06-24",
+            pushed_at="2026-12-09",
+            topics=["agent", "eval"],
+            score=95.0,
+            recent_prs=[
+                {
+                    "number": 42,
+                    "title": "Fix adapter timeout",
+                    "url": "https://github.com/NVIDIA/SkillEvaluator/pull/42",
+                    "merged_at": "2026-12-08",
+                }
+            ],
+        )
+        md = ge.format_repos_markdown(meta, [item])
+        self.assertIn(
+            "## 1. [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) (★4916 | ⑂120 | Python | Apache-2.0)",
+            md,
+        )
+        self.assertIn("- **Created**: `2026-06-24` | **Last Push**: `2026-12-09`", md)
+        self.assertNotIn("- **Repo**: https://", md)
+        self.assertIn(
+            "  - [#42](https://github.com/NVIDIA/SkillEvaluator/pull/42) (2026-12-08): Fix adapter timeout",
+            md,
+        )
+        self.assertNotIn("Fix adapter timeout (https://", md)
+
 
 if __name__ == "__main__":
     unittest.main()
