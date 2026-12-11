@@ -4,9 +4,9 @@ English | [简体中文](README.zh-CN.md)
 
 [![CI](https://github.com/xqnode/gh-evidence/actions/workflows/ci.yml/badge.svg)](https://github.com/xqnode/gh-evidence/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22C55E?style=flat-square)](LICENSE)
-[![Dependencies: 0 (stdlib)](https://img.shields.io/badge/dependencies-0%20%28stdlib%29-38BDF8?style=flat-square)](#requirements)
+[![Dependencies: 0 (stdlib)](https://img.shields.io/badge/dependencies-0%20%28stdlib%29-38BDF8?style=flat-square)](#standalone-cli-usage)
 [![Mode: Read-Only](https://img.shields.io/badge/mode-read--only-64748B?style=flat-square)](#how-it-works)
-[![Python: 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square)](#requirements)
+[![Python: 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square)](#quick-install)
 
 A fast, zero-dependency CLI and **Agent Skill** (`/gh-evidence`) for **GitHub project analysis and verifiable PR-level engineering evidence**.
 
@@ -15,72 +15,78 @@ Instead of relying on stale training knowledge or burning 5–10 tool calls runn
 1. **`repos` mode (Project Discovery & Horizontal Comparison)** — discovers active engineering repositories (`fork:false archived:false`), filters out `awesome-*` lists / paper catalogs / anthologies / field guides, and concurrently extracts root layout (prioritizing build manifests), cleaned README excerpts, latest releases, and recent non-bot substantive merged PRs.
 2. **`prs` mode (Merged PR & PR-Closed Issue Drill-Down)** — retrieves only **Merged PRs** and **Closed Issues** explicitly verified via GraphQL (`closedByPullRequestsReferences`) to be closed by a same-repo merged PR, demotes `docs:`/`chore:` noise, and extracts maintainer notes plus **change-centered core diff snippets** strictly bounded to a token budget.
 
-## Why This Exists
-
-| Dimension | Raw `gh` / Web Search Loops | Training Memory | `gh-evidence` (`/gh-evidence`) |
-| :--- | :--- | :--- | :--- |
-| **Tool calls per question** | 5–10+ chained commands | 0 | **1–2 calls max** (hard skill ceiling) |
-| **Noise filtering** | Full of `awesome-*` lists, unmerged PRs, bot comments, lockfiles | N/A | **Built-in**: filters lists/anthologies, unmerged/not-planned issues, bots/commands, lockfiles, and demotes `docs:`/`chore:` PRs |
-| **Diff signal density** | Raw diffs blow up context window | Hallucinated APIs / outdated fixes | **Change-centered diff window** strictly bounded (`<= 30` lines/PR default) |
-| **Token cost (Top 5)** | Often 15k–40k+ tokens | 0 (unverified) | **~2.5k–3.5k tokens** (Markdown or structured JSON) |
-| **Runtime dependencies** | Custom scripts / MCP servers | None | **Zero** (Python 3.10+ stdlib + authenticated `gh` CLI) |
-
-## Requirements
-
-- Python 3.10+ (standard library only — no `pip install` needed)
-- [GitHub CLI (`gh`)](https://cli.github.com/) authenticated via `gh auth login`
-
 ## Quick Install
+
+> Prerequisites: Any AI coding agent that supports Agent Skills, **Python 3.10+** (standard library only — no `pip install`), and [GitHub CLI (`gh`)](https://cli.github.com/) authenticated via `gh auth login` (check with `gh auth status`).
 
 ### Option 1: Let Your AI Coding Agent Install It (Recommended)
 
-Copy and send this prompt to Claude Code, Cursor, Codex CLI, Antigravity, Trae, or WorkBuddy to auto-detect your client's skills directory and install it:
+Copy and send this prompt to Claude Code, Cursor, Codex CLI, Antigravity, Trae, or WorkBuddy:
 
 ```text
-Install the Agent Skill from https://github.com/xqnode/gh-evidence.
-Prefer `npx skills add xqnode/gh-evidence -g`; if Node.js is unavailable or the command cannot run non-interactively, clone the repo directly into the `gh-evidence` folder under your current client's skills directory (keeping `SKILL.md` and `gh_evidence.py`) without leaving stray files in my workspace. Verify `SKILL.md` and `gh_evidence.py` are in place, check `gh auth status`, and tell me how to trigger `/gh-evidence`.
+Please install the Agent Skill: https://github.com/xqnode/gh-evidence
+Then tell me how to use it.
 ```
 
 ### Option 2: Install via Agent Skills CLI
 
-Install as an Agent Skill in one command via the [Agent Skills CLI](https://skills.sh):
+Install globally via [Agent Skills CLI](https://skills.sh) (requires Node.js; drop `-g` to install only for the current project):
 
 ```bash
-npx skills add xqnode/gh-evidence
+npx skills add xqnode/gh-evidence -g
 ```
 
-Add `-g` for global availability across projects (`npx skills add xqnode/gh-evidence -g`).
+## How to Use After Installing
 
-### Option 3: Manual Clone or Standalone CLI
+### 1. Confirm `gh` Auth and Trigger It
 
-Clone directly into your skills directory:
+1. Make sure your GitHub CLI is logged in (`gh auth status`; if not, run `gh auth login`). `gh-evidence` is strictly read-only and never modifies local or remote repositories.
+2. Type `/gh-evidence` followed by your question in chat; if your client does not autocomplete slash commands, send plain language such as `"Use gh-evidence to compare active Python browser agent repos on GitHub"`.
+3. **How to confirm it is active:** the agent invokes `gh_evidence.py` (or `gh-evidence`) directly and starts its reply with a **1-line scoped status header** (`mode`, `scope`, `adopted/returned`, `candidates/total_matches`, and uncovered surfaces), followed by clickable GitHub links, star counts, dates, and real layout/PR/diff evidence within a **2-call ceiling per turn**. If `0` results match or `gh` is unauthenticated, it reports that upfront instead of falling back to training memory.
 
-```bash
-# Generic global skills dir (Codex CLI / Antigravity / DeepSeek Harness)
-git clone https://github.com/xqnode/gh-evidence.git ~/.agents/skills/gh-evidence
+### 2. Copy-Paste Starter Prompts (Pick Your Scenario)
 
-# Claude Code (auto-discovers from ~/.claude/skills)
-git clone https://github.com/xqnode/gh-evidence.git ~/.claude/skills/gh-evidence
+**Scenario A: Landscape & Tool Selection (`repos` mode)**
+
+```text
+/gh-evidence Compare mature Python open-source browser automation agent projects on GitHub, including core repo layouts and recent substantive updates.
 ```
 
-Or run directly as a standalone CLI from anywhere:
+**Scenario B: Newly Emerging Projects in the Last 6 Months (`repos --created-since`)**
 
-```bash
-python gh_evidence.py repos "browser agent" --lang Python --since 6m --top 5
+```text
+/gh-evidence What newly emerging coding agent evaluation frameworks became popular in the last 6 months? Exclude awesome-lists and pure doc repos.
 ```
 
-> **Windows PATH tip:** create a thin `gh-evidence.cmd` wrapper on `PATH` containing:
-> ```bat
-> @echo off
-> python "<path-to-repo>\gh_evidence.py" %*
-> ```
+**Scenario C: Single-Repo Bugfix & Implementation Drill-Down (`prs --repo`)**
+
+```text
+/gh-evidence Check how pydantic/pydantic-ai recently fixed MCP tool list caching or invocation bugs in merged PRs, and explain the core diff mechanics.
+```
+
+**Scenario D: Cross-Repo Mechanism Comparison (`prs --phrase`)**
+
+```text
+/gh-evidence How are open-source agent frameworks implementing prompt caching in recent merged PRs? Compare concrete implementations across repos.
+```
+
+> Tip: `awesome-*` lists, books, and course repositories are excluded by default. If you specifically want courses or curated learning repos (for example, `"Find high-star system design course repos on GitHub"`), state it explicitly and the skill will pass `--include-lists --sort stars`.
+
+### 3. What Happens Next (Two Modes)
+
+| Mode | When It Runs | What You Get Back |
+| :--- | :--- | :--- |
+| **`repos` mode** | Project discovery, practical tool/plugin selection, or landscape comparison | Runs 1–2 concise English queries (high-star baseline plus optional synonym or emerging-repo recall), filters out lists/books/stale wrappers, and returns verified `[owner/repo]` links, stars, last-push/release dates, root manifests, and recent merged PRs. |
+| **`prs` mode** | Debugging a library issue, checking real behavior, or comparing code-level implementations | Searches merged PRs and GraphQL-verified PR-closed Issues (`--repo`/`--org` or cross-repo), demotes `docs:`/`chore:` noise, and cites exact PR numbers, linked Issues, maintainer verdicts, and bounded core `+/-` diff snippets. |
+
+> For vague community tool/plugin discovery, the skill may run at most 1 optional web search to uncover names before verifying them on GitHub; any unverified web-only item is labeled as an **unverified community lead**.
 
 ## Real Examples
 
 ### 1. `repos` Mode — Mature Python Browser Agent Landscape (`5.87s`, `~2,696 tokens` for Top 5)
 
 ```bash
-gh-evidence repos "browser agent" --lang Python --since 6m --top 5
+python gh_evidence.py repos "browser agent" --lang Python --since 6m --top 5
 ```
 
 Excerpt from actual CLI output:
@@ -101,7 +107,7 @@ Excerpt from actual CLI output:
 ### 2. `prs` Mode — Single-Repo Bugfix Drill-Down (`8.65s`, `~3.0k tokens` for Top 5)
 
 ```bash
-gh-evidence prs mcp tool --repo pydantic/pydantic-ai --top 5
+python gh_evidence.py prs mcp tool --repo pydantic/pydantic-ai --top 5
 ```
 
 Excerpt showing change-centered diff extraction (skips irrelevant headers and jumps straight to the core `+/-` fix):
@@ -131,6 +137,16 @@ Excerpt showing change-centered diff extraction (skips irrelevant headers and ju
 ```
 ````
 
+## Why Not Raw `gh` Commands or Web Search?
+
+| Dimension | Raw `gh` / Web Search Loops | Training Memory | `gh-evidence` (`/gh-evidence`) |
+| :--- | :--- | :--- | :--- |
+| **Tool calls per question** | 5–10+ chained commands | 0 | **1–2 calls max** (hard skill ceiling) |
+| **Noise filtering** | Full of `awesome-*` lists, unmerged PRs, bot comments, lockfiles | N/A | **Built-in**: filters lists/anthologies, unmerged/not-planned issues, bots/commands, lockfiles, and demotes `docs:`/`chore:` PRs |
+| **Diff signal density** | Raw diffs blow up context window | Hallucinated APIs / outdated fixes | **Change-centered diff window** strictly bounded (`<= 30` lines/PR default) |
+| **Token cost (Top 5)** | Often 15k–40k+ tokens | 0 (unverified) | **~2.5k–3.5k tokens** (Markdown or structured JSON) |
+| **Runtime dependencies** | Custom scripts / MCP servers | None | **Zero** (Python 3.10+ stdlib + authenticated `gh` CLI) |
+
 ## How It Works
 
 ```mermaid
@@ -146,34 +162,36 @@ flowchart TD
     E2 --> O
 ```
 
-## Usage & Key Flags
+## Standalone CLI Usage
+
+Requires **Python 3.10+** (zero third-party packages) and authenticated `gh` CLI (`gh auth login`). **On macOS / Linux, use `python3` if `python` is not available.** Run from the root of a cloned `gh-evidence` repository (or replace `gh_evidence.py` with the script path under your installed skills folder):
 
 ```bash
 # 1. Mature active engineering repos (excludes awesome-lists/books/anthologies/forks)
-gh-evidence repos "agent harness" --since 6m --top 5
+python gh_evidence.py repos "agent harness" --since 6m --top 5
 
 # 2. Newly emerging repos created in the last 6 months, sorted by stars
-gh-evidence repos --phrase "coding agent" eval --created-since 6m --min-stars 50 --sort stars --top 5
+python gh_evidence.py repos --phrase "coding agent" eval --created-since 6m --min-stars 50 --sort stars --top 5
 
 # 3. Drill into merged PRs inside a specific repository (multi-word positional queries supported)
-gh-evidence prs mcp tool --repo pydantic/pydantic-ai --top 5
+python gh_evidence.py prs mcp tool --repo pydantic/pydantic-ai --top 5
 
 # 4. Cross-repo PR implementation cross-check (Windows-safe exact phrase)
-gh-evidence prs --phrase "prompt caching" --since 12m --top 5
+python gh_evidence.py prs --phrase "prompt caching" --since 12m --top 5
 
 # 5. Machine-readable JSON output
-gh-evidence repos "mcp server" --lang Python --top 3 --format json
+python gh_evidence.py repos "mcp server" --lang Python --top 3 --format json
 ```
 
-- **Shared flags**: `--phrase` (Windows-safe exact phrase, repeatable), `--org`, `--min-stars` (default `100` globally, `0` with `--repo`/`--org`), `--since` (`YYYY-MM-DD` / `90d` / `6m` / `18m` / `all`), `--top` (default `5`), `--sort`, `--format md|json`.
-- **`repos` extras**: `--created-since`, `--lang`, `--include-lists`, `--sort relevance|stars|updated` (explicit `--sort` preserves GitHub order).
-- **`prs` extras**: `--repo`, `--kind all|pr|issue`, `--match-in title-body|title|all`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue to balance latency and recall; pass `--candidates 50` to widen the Issue lane), `--max-diff-lines` (default `30`), `--no-diff`.
+- **Shared flags**: `--phrase` (Windows-safe exact phrase, repeatable), `--org`, `--min-stars` (default `100` globally, `0` with `--repo`/`--org`), `--since` (`YYYY-MM-DD` / `90d` / `6m` / `18m` / `2y`; in `repos` defaults to `6m` and also accepts `all`), `--top` (default `5`), `--sort`, `--format md|json`.
+- **`repos` extras**: `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated` (explicit `--sort` preserves GitHub order).
+- **`prs` extras**: `--repo`, `--kind all|pr|issue`, `--match-in title-body|title|all`, `--sort auto|relevance|interactions|reactions|updated`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue to balance latency and recall; pass `--candidates 50` to widen the Issue lane; repo/org defaults to `20`), `--max-diff-lines` (default `30`), `--no-diff`.
 
-> Backward compatibility: omitting `repos`/`prs` defaults to `prs` mode.
+> Backward compatibility: omitting `repos`/`prs` defaults to `prs` mode. On Windows, if you want a global `gh-evidence` shortcut on `PATH`, add a `gh-evidence.cmd` wrapper containing `@echo off` and `python "<path-to-repo>\gh_evidence.py" %*`.
 
-## Verification & Tests
+### Verification & Tests
 
-Run the zero-dependency offline unit test suite (26 tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts):
+Run the zero-dependency offline unit test suite (28 tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -187,6 +205,21 @@ To verify Agent Skill routing, call-ceiling discipline, and degradation behavior
 - **Global PR search latency vs. recall:** GitHub's Issue/PR Search API has no server-side repository-star qualifier (`stars:>=N`), so cross-repo `prs` queries filter low-star repos client-side. To keep global latency around ~8–12s instead of ~15s+, dual-lane global mode caps the slower `issue` lane (`closedByPullRequestsReferences`) at 25 candidates per page by default; pass `--candidates 50` when maximum Issue-lane recall matters more than latency.
 - **Literal search matching:** GitHub Search is lexical, not semantic. Queries work best with 2–4 concise English engineering keywords plus `--phrase` for exact multi-word terms.
 
+## Repository Layout
+
+```text
+gh-evidence/
+├── SKILL.md                     # Agent Skill instructions (/gh-evidence)
+├── gh_evidence.py               # Zero-dependency dual-mode GitHub search & evidence CLI
+├── tests/
+│   └── test_gh_evidence.py      # Offline unittest suite (28 tests)
+├── examples/
+│   └── eval-cases.md            # 5 post-install skill routing & degradation eval cases
+├── llms.txt                     # Machine-readable index for AI retrieval / RAG
+├── README.zh-CN.md              # 简体中文说明
+└── LICENSE                      # MIT
+```
+
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)

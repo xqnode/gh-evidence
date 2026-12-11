@@ -1,0 +1,37 @@
+# gh-evidence
+
+> Fast, zero-dependency Python 3.10+ CLI (`gh_evidence.py`) and Agent Skill (`SKILL.md`, trigger `/gh-evidence`) for read-only GitHub project discovery (`repos`) and verifiable merged-PR engineering evidence (`prs`).
+
+## Install
+
+- AI-assisted install (recommended): send `Please install the Agent Skill: https://github.com/xqnode/gh-evidence` and `Then tell me how to use it.` to your AI coding agent.
+- Agent Skills CLI: `npx skills add xqnode/gh-evidence -g` (requires Node.js; drop `-g` for project-only install).
+- Prerequisites: Python 3.10+ (stdlib only; use `python3` on macOS/Linux if `python` is unavailable) and GitHub CLI (`gh`) authenticated via `gh auth login` (verify with `gh auth status`).
+- Compatible hosts: Claude Code, Codex CLI, Cursor, Google Antigravity, DeepSeek Harness, Trae, WorkBuddy.
+
+## Usage & Workflows
+
+- Trigger via `/gh-evidence` (or plain language) for GitHub repository comparison or library bugfix/implementation drill-down. Strictly read-only, capped at 2 CLI calls per turn (plus at most 1 optional web search for vague community discovery).
+- `repos` mode: discovers active engineering repositories (`fork:false archived:false`), filters out `awesome-*` lists, paper catalogs, anthologies, and stale wrappers (pass `--include-lists --sort stars` only when courses/learning repos are explicitly requested), and concurrently extracts root manifests, cleaned README excerpts, latest releases, and recent non-bot substantive merged PRs.
+- `prs` mode: retrieves merged PRs and GraphQL-verified PR-closed Issues (`closedByPullRequestsReferences`), demotes `docs:`/`chore:` noise, and extracts maintainer verdicts plus change-centered core `+/-` diff snippets bounded to `--max-diff-lines` (default `30`).
+- Response & degradation contract: starts with a 1-line scoped status header (`mode`, `scope`, `adopted/returned`, `candidates/total_matches`, uncovered surfaces); never presents training memory as GitHub evidence on `0` hits or CLI/auth failures.
+
+## Key Capabilities
+
+- Dual-mode single-file Python 3.10+ stdlib CLI (`python gh_evidence.py <repos|prs> ...`; omitting the subcommand defaults to `prs`).
+- Shared flags: `--phrase` (repeatable, Windows-safe exact phrase), `--org`, `--min-stars` (default `100` globally, `0` with `--repo`/`--org`), `--since` (`YYYY-MM-DD`, `90d`, `6m`, `18m`, `2y`; `repos` defaults to `6m` and also accepts `all`), `--top` (default `5`), `--sort`, `--format md|json`.
+- `repos` flags: `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated`.
+- `prs` flags: `--repo`, `--kind all|pr|issue`, `--match-in title-body|title|all`, `--sort auto|relevance|interactions|reactions|updated`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue; repo/org defaults to `20`; max `50`), `--max-diff-lines` (default `30`), `--no-diff`.
+
+## Core Files
+
+- [SKILL.md](SKILL.md): Main Agent Skill instructions (trigger command: `/gh-evidence`).
+- [gh_evidence.py](gh_evidence.py): Zero-dependency dual-mode GitHub search & engineering evidence CLI.
+- [tests/test_gh_evidence.py](tests/test_gh_evidence.py): Offline `unittest` suite (28 tests).
+- [examples/eval-cases.md](examples/eval-cases.md): 5 post-install skill routing, call-ceiling, and zero-hit degradation eval cases.
+- [README.md](README.md): English documentation.
+- [README.zh-CN.md](README.zh-CN.md): Simplified Chinese documentation.
+
+## Non-Goals
+
+Not intended for deep repository internals untouched by matching PRs, external documentation websites, RFCs/Discussions, unmerged PRs, local git operations, or inspecting a single known URL.
