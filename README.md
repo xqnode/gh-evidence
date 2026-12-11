@@ -32,13 +32,28 @@ Instead of relying on stale training knowledge or burning 5–10 tool calls runn
 
 ## Quick Install
 
+### Option 1: Let Your AI Coding Agent Install It (Recommended)
+
+Copy and send this prompt to Claude Code, Cursor, Codex CLI, Antigravity, Trae, or WorkBuddy to auto-detect your client's skills directory and install it:
+
+```text
+Install the Agent Skill from https://github.com/xqnode/gh-evidence.
+Prefer `npx skills add xqnode/gh-evidence -g`; if Node.js is unavailable or the command cannot run non-interactively, clone the repo directly into the `gh-evidence` folder under your current client's skills directory (keeping `SKILL.md` and `gh_evidence.py`) without leaving stray files in my workspace. Verify `SKILL.md` and `gh_evidence.py` are in place, check `gh auth status`, and tell me how to trigger `/gh-evidence`.
+```
+
+### Option 2: Install via Agent Skills CLI
+
 Install as an Agent Skill in one command via the [Agent Skills CLI](https://skills.sh):
 
 ```bash
 npx skills add xqnode/gh-evidence
 ```
 
-Or clone manually into your skills directory:
+Add `-g` for global availability across projects (`npx skills add xqnode/gh-evidence -g`).
+
+### Option 3: Manual Clone or Standalone CLI
+
+Clone directly into your skills directory:
 
 ```bash
 # Generic global skills dir (Codex CLI / Antigravity / DeepSeek Harness)

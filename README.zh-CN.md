@@ -32,13 +32,28 @@
 
 ## 快速安装
 
+### 方式 1：让 AI 助手自动安装（推荐）
+
+直接复制下面这段话发给 Claude Code、Cursor、Codex CLI、Antigravity、Trae 或 WorkBuddy，让 AI 自动匹配当前客户端目录并完成安装：
+
+```text
+请帮我安装 Agent Skill：https://github.com/xqnode/gh-evidence
+优先使用 `npx skills add xqnode/gh-evidence -g`；若无 Node.js 或执行受阻，请将仓库直接克隆到你当前客户端对应的 skills 目录下的 `gh-evidence` 文件夹（确保保留 `SKILL.md` 和 `gh_evidence.py`），不要在当前项目内留下无关文件。安装完成后确认 `SKILL.md` 与 `gh_evidence.py` 已就位，顺带检查 `gh auth status` 是否已登录，并告诉我当前工具的触发方式。
+```
+
+### 方式 2：一行命令安装为 Agent Skill
+
 通过 [Agent Skills CLI](https://skills.sh) 一键安装为 Agent Skill：
 
 ```bash
 npx skills add xqnode/gh-evidence
 ```
 
-或手动克隆到对应宿主的全局 skills 目录：
+需要全局生效可追加 `-g`（`npx skills add xqnode/gh-evidence -g`）。
+
+### 方式 3：手动克隆或独立 CLI 运行
+
+手动克隆到对应宿主的全局 skills 目录：
 
 ```bash
 # 通用全局 skills 目录（Codex CLI / Antigravity / DeepSeek Harness）
