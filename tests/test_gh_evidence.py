@@ -498,6 +498,90 @@ class TestErrorHandlingDegradationAndPagination(unittest.TestCase):
         self.assertEqual(res, {"ok": True})
         self.assertEqual(mock_run.call_count, 2)
 
+    def test_run_gh_retries_transient_transport_and_caps_timeout_retry_at_one(self) -> None:
+        ok_proc = subprocess.CompletedProcess(["gh"], 0, stdout='{"ok": true}', stderr="")
+        timeout_exc = subprocess.TimeoutExpired(["gh", "api", "graphql"], timeout=15)
+
+        # Single timeout recovers on retry
+        with (
+            mock.patch.object(ge.subprocess, "run", side_effect=[timeout_exc, ok_proc]) as mock_run,
+            mock.patch.object(ge.time, "sleep"),
+        ):
+            res = ge.run_gh(["api", "graphql", "-f"], timeout=15, retries=2)
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(mock_run.call_count, 2)
+
+        # Consecutive timeouts cap at 1 retry even when retries=2 (never burns 3x timeout)
+        with (
+            mock.patch.object(ge.subprocess, "run", side_effect=[timeout_exc, timeout_exc, ok_proc]) as mock_run,
+            mock.patch.object(ge.time, "sleep"),
+            self.assertRaisesRegex(ge.GhError, "timed out after 15s"),
+        ):
+            ge.run_gh(["api", "graphql", "-f"], timeout=15, retries=2)
+        self.assertEqual(mock_run.call_count, 2)
+
+        # retry_timeout=False surfaces timeout immediately so callers can step down page size
+        with (
+            mock.patch.object(ge.subprocess, "run", side_effect=[timeout_exc, ok_proc]) as mock_run,
+            self.assertRaisesRegex(ge.GhError, "timed out after 20s"),
+        ):
+            ge.run_gh(["api", "graphql", "-f"], timeout=20, retries=2, retry_timeout=False)
+        self.assertEqual(mock_run.call_count, 1)
+
+        # Transient TLS/network transport errors retry cleanly
+        tls_proc = subprocess.CompletedProcess(["gh"], 1, stdout="", stderr="Post https://api.github.com/graphql: net/http: TLS handshake timeout")
+        with (
+            mock.patch.object(ge.subprocess, "run", side_effect=[tls_proc, ok_proc]) as mock_run,
+            mock.patch.object(ge.time, "sleep"),
+        ):
+            res = ge.run_gh(["api", "graphql"], retries=1)
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(mock_run.call_count, 2)
+
+    def test_query_graphql_steps_down_limit_on_timeout_and_overload(self) -> None:
+        seen_cmds: list[list[str]] = []
+
+        def fake_run_gh_timeout(cmd: list[str], timeout: int = 30, retries: int = 2, retry_timeout: bool = True):
+            seen_cmds.append(cmd)
+            if len(seen_cmds) == 1:
+                raise ge.GhError("`gh api graphql` timed out after 20s")
+            return {"data": {"search": {"repositoryCount": 474, "nodes": [{"nameWithOwner": "obra/superpowers"}]}}}
+
+        with (
+            mock.patch.object(ge, "run_gh", side_effect=fake_run_gh_timeout),
+            mock.patch.object(ge.time, "sleep"),
+        ):
+            res = ge.query_graphql(ge.REPO_SEARCH_GRAPHQL, "ai agent stars:>=5000", limit=25)
+        self.assertEqual(res["repositoryCount"], 474)
+        self.assertEqual(len(seen_cmds), 2)
+        self.assertIn("limit=25", seen_cmds[0])
+        self.assertIn("limit=12", seen_cmds[1])
+
+        # Small limit (<10) never expands on step-down retry
+        seen_cmds.clear()
+
+        def fake_run_gh_overload(cmd: list[str], timeout: int = 30, retries: int = 2, retry_timeout: bool = True):
+            seen_cmds.append(cmd)
+            if len(seen_cmds) == 1:
+                return {"errors": [{"message": "Something went wrong while executing your query."}]}
+            return {"data": {"search": {"repositoryCount": 5, "nodes": []}}}
+
+        with (
+            mock.patch.object(ge, "run_gh", side_effect=fake_run_gh_overload),
+            mock.patch.object(ge.time, "sleep"),
+        ):
+            ge.query_graphql(ge.REPO_SEARCH_GRAPHQL, "ai agent", limit=5)
+        self.assertEqual(len(seen_cmds), 2)
+        self.assertIn("limit=5", seen_cmds[1])
+
+        # Rate-limit errors do not trigger step-down retry
+        with (
+            mock.patch.object(ge, "run_gh", side_effect=ge.GhError("GitHub API rate limit hit: 403")) as mock_gh,
+            self.assertRaisesRegex(ge.GhError, "rate limit"),
+        ):
+            ge.query_graphql(ge.REPO_SEARCH_GRAPHQL, "ai agent", limit=25)
+        self.assertEqual(mock_gh.call_count, 1)
+
     def test_zero_hits_markdown_for_repos_and_prs(self) -> None:
         out_repos = io.StringIO()
         empty_repo = {"repositoryCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}

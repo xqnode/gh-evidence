@@ -264,9 +264,36 @@ class GhError(RuntimeError):
     """Raised when gh CLI execution fails."""
 
 
-def run_gh(args: list[str], timeout: int = 30, retries: int = 2) -> Any:
-    """Invoke `gh` CLI and parse JSON response, with brief retry on transient 5xx."""
+TRANSIENT_GH_ERRORS = (
+    "http 502",
+    "http 503",
+    "http 504",
+    "tls handshake timeout",
+    "i/o timeout",
+    "context deadline exceeded",
+    "connection reset",
+    "unexpected eof",
+    "stream error",
+)
+
+GRAPHQL_RETRYABLE_SEARCH_ERRORS = (
+    "timed out",
+    "timeout",
+    "http 502",
+    "http 504",
+    "something went wrong while executing your query",
+)
+
+
+def run_gh(
+    args: list[str],
+    timeout: int = 30,
+    retries: int = 2,
+    retry_timeout: bool = True,
+) -> Any:
+    """Invoke `gh` CLI and parse JSON response, retrying transient transport errors and at most one timeout."""
     last_err = ""
+    retried_timeout = False
     for attempt in range(retries + 1):
         try:
             proc = subprocess.run(
@@ -281,7 +308,14 @@ def run_gh(args: list[str], timeout: int = 30, retries: int = 2) -> Any:
         except FileNotFoundError as exc:
             raise GhError("`gh` CLI not found in PATH. Install from https://cli.github.com/") from exc
         except subprocess.TimeoutExpired as exc:
-            raise GhError(f"`gh {' '.join(args[:3])}` timed out after {timeout}s") from exc
+            msg = f"`gh {' '.join(args[:3])}` timed out after {timeout}s"
+            # Cap timeout retries at 1 so a dead connection cannot burn 3x timeout.
+            if retry_timeout and not retried_timeout and attempt < retries:
+                retried_timeout = True
+                last_err = msg
+                time.sleep(0.5)
+                continue
+            raise GhError(msg) from exc
 
         if proc.returncode == 0:
             raw = proc.stdout.strip()
@@ -294,11 +328,12 @@ def run_gh(args: list[str], timeout: int = 30, retries: int = 2) -> Any:
 
         err = (proc.stderr or proc.stdout or "").strip()
         last_err = err
-        if "auth login" in err.lower() or "not logged into" in err.lower():
+        err_low = err.lower()
+        if "auth login" in err_low or "not logged into" in err_low:
             raise GhError("GitHub CLI is not authenticated. Run `gh auth login` first.")
-        if "rate limit" in err.lower():
+        if "rate limit" in err_low:
             raise GhError(f"GitHub API rate limit hit: {err}")
-        if any(code in err for code in ("HTTP 502", "HTTP 503", "HTTP 504")) and attempt < retries:
+        if any(pat in err_low for pat in TRANSIENT_GH_ERRORS) and attempt < retries:
             time.sleep(0.8 * (attempt + 1))
             continue
         raise GhError(f"`gh` failed (exit {proc.returncode}): {err}")
@@ -1094,9 +1129,9 @@ def build_search_query(
     return " ".join(parts)
 
 
-def query_graphql(
+def _build_graphql_search_cmd(
     graphql: str, search_query: str, limit: int, after: str | None = None
-) -> dict[str, Any]:
+) -> list[str]:
     cmd = [
         "api",
         "graphql",
@@ -1109,10 +1144,35 @@ def query_graphql(
     ]
     if after:
         cmd.extend(["-f", f"after={after}"])
-    res = run_gh(cmd, timeout=30)
-    if "errors" in res and not (res.get("data") or {}).get("search"):
-        raise GhError(f"GraphQL error: {res['errors']}")
-    return (res.get("data") or {}).get("search") or {}
+    return cmd
+
+
+def _is_retryable_graphql_search_error(err: GhError) -> bool:
+    low = str(err).lower()
+    if "rate limit" in low or "not authenticated" in low:
+        return False
+    return any(pat in low for pat in GRAPHQL_RETRYABLE_SEARCH_ERRORS)
+
+
+def query_graphql(
+    graphql: str, search_query: str, limit: int, after: str | None = None
+) -> dict[str, Any]:
+    def _execute(req_limit: int, retries: int) -> dict[str, Any]:
+        cmd = _build_graphql_search_cmd(graphql, search_query, req_limit, after=after)
+        res = run_gh(cmd, timeout=20, retries=retries, retry_timeout=False)
+        if "errors" in res and not (res.get("data") or {}).get("search"):
+            raise GhError(f"GraphQL error: {res['errors']}")
+        return (res.get("data") or {}).get("search") or {}
+
+    try:
+        return _execute(limit, retries=1)
+    except GhError as exc:
+        if not _is_retryable_graphql_search_error(exc):
+            raise
+        # Step down page size on timeout/502/504/GraphQL overload to shed server hydration cost on retry.
+        reduced_limit = min(limit, max(10, limit // 2))
+        time.sleep(0.5)
+        return _execute(reduced_limit, retries=0)
 
 
 def estimate_tokens(text: str) -> int:
@@ -1733,7 +1793,7 @@ def _fetch_repo_enrichment(item: RepoItem) -> str | None:
                 "-f",
                 f"name={name}",
             ],
-            timeout=18,
+            timeout=15,
             retries=1,
         )
     except GhError as exc:
