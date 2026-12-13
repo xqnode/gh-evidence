@@ -1101,6 +1101,34 @@ class TestCliAndJsonContract(unittest.TestCase):
         self.assertIn("## 2. [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) (★5000 | ⑂120 | Org | Python | Apache-2.0)", md)
         self.assertIn("- **Created**: `2026-06-24` | **Last Push**: `2026-12-09` | **Open**: 14 issues / 5 PRs", md)
 
+    def test_query_syntax_warnings_on_parenthesized_or_and_excess_or(self) -> None:
+        # Clean queries and quoted literals produce zero warnings
+        self.assertEqual(ge.detect_query_syntax_warnings("rag audit"), [])
+        self.assertEqual(ge.detect_query_syntax_warnings('"(a OR b)" rag'), [])
+        self.assertEqual(ge.detect_query_syntax_warnings("a OR b OR c"), [])
+
+        # Parenthesized OR warns in both unit helper and search_repos/search_evidence output
+        paren_warns = ge.detect_query_syntax_warnings("(llm OR rag) (scanner OR audit)")
+        self.assertEqual(len(paren_warns), 1)
+        self.assertIn("parenthesized OR", paren_warns[0])
+
+        # >3 ungrouped ORs warns near GitHub's 5-operator limit
+        excess_warns = ge.detect_query_syntax_warnings("a OR b OR c OR d OR e")
+        self.assertEqual(len(excess_warns), 1)
+        self.assertIn("4 OR operators", excess_warns[0])
+
+        parser = ge.build_parser()
+        empty_repo = {"repositoryCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}
+        with mock.patch.object(ge, "query_graphql", return_value=empty_repo):
+            meta_r, _ = ge.search_repos(parser.parse_args(["repos", "(llm OR rag) (scanner OR audit)"]))
+        self.assertTrue(any("parenthesized OR" in w for w in meta_r["warnings"]))
+        self.assertIn("- **Warnings**:", ge.format_repos_markdown(meta_r, []))
+
+        empty_pr = {"issueCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}
+        with mock.patch.object(ge, "query_graphql", return_value=empty_pr):
+            meta_p, _ = ge.search_evidence(parser.parse_args(["prs", "(a OR b) (c OR d)", "--no-diff"]))
+        self.assertTrue(any("parenthesized OR" in w for w in meta_p["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

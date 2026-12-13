@@ -1282,6 +1282,30 @@ def serialize_item(it: EvidenceItem) -> dict[str, Any]:
     }
 
 
+_QUOTED_SEGMENT_RE = re.compile(r'"[^"]*"')
+_UPPER_OR_RE = re.compile(r"\bOR\b")
+
+
+def detect_query_syntax_warnings(effective_query: str) -> list[str]:
+    """Warn when a query uses GitHub Search boolean syntax prone to silent misparsing."""
+    unquoted = _QUOTED_SEGMENT_RE.sub(" ", effective_query or "")
+    or_count = len(_UPPER_OR_RE.findall(unquoted))
+    if or_count == 0:
+        return []
+    warnings: list[str] = []
+    if "(" in unquoted or ")" in unquoted:
+        warnings.append(
+            "GitHub Search does not reliably group parenthesized OR expressions like '(a OR b) (c OR d)' "
+            "and may degrade into broad OR matches; split into concise ungrouped keyword calls"
+        )
+    elif or_count > 3:
+        warnings.append(
+            f"Query contains {or_count} OR operators (GitHub Search degrades near its 5-operator ceiling); "
+            "prefer 2-4 concise keywords across separate calls"
+        )
+    return warnings
+
+
 def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[EvidenceItem]]:
     t0 = time.perf_counter()
     since_date = parse_since(args.since)
@@ -1501,14 +1525,16 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
     top_items = items[: args.top]
 
     # 3. Enrich top N using a single bounded pool (max 8 concurrent gh subprocesses)
-    warnings: list[str] = []
+    warnings: list[str] = detect_query_syntax_warnings(effective_query)
     if top_items:
-        warnings = enrich_items_bounded(
-            top_items,
-            fetch_diff=not args.no_diff,
-            max_diff_lines=args.max_diff_lines,
-            max_workers=8,
-            effective_query=effective_query,
+        warnings.extend(
+            enrich_items_bounded(
+                top_items,
+                fetch_diff=not args.no_diff,
+                max_diff_lines=args.max_diff_lines,
+                max_workers=8,
+                effective_query=effective_query,
+            )
         )
         for it in top_items:
             it.score = compute_score(it)
@@ -2038,7 +2064,7 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
         items.sort(key=lambda it: it.search_rank)
         enrich_pool = items[: args.top]
 
-    warnings: list[str] = []
+    warnings: list[str] = detect_query_syntax_warnings(effective_query)
     if enrich_pool:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(enrich_pool))) as pool:
             futs = [pool.submit(_fetch_repo_enrichment, it) for it in enrich_pool]
