@@ -184,14 +184,14 @@ python gh_evidence.py repos "mcp server" --lang Python --top 3 --format json
 ```
 
 - **Shared flags**: `--phrase` (Windows-safe exact phrase, repeatable), `--org`, `--min-stars` (default `100` globally, `0` with `--repo`/`--org`), `--since` (`YYYY-MM-DD` / `90d` / `6m` / `18m` / `2y`; in `repos` defaults to `6m` and also accepts `all`), `--top` (default `5`), `--sort`, `--format md|json`.
-- **`repos` extras**: `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated` (explicit `--sort` preserves GitHub order).
+- **`repos` extras**: `--user`, `--max-stars`, `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated` (explicit `--sort` preserves GitHub order; output includes `User`/`Org` owner type and open issues/PRs load).
 - **`prs` extras**: `--repo`, `--kind all|pr|issue`, `--match-in title-body|title|all`, `--sort auto|relevance|interactions|reactions|updated`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue to balance latency and recall; pass `--candidates 50` to widen the Issue lane; repo/org defaults to `20`), `--max-diff-lines` (default `30`), `--no-diff`.
 
 > Backward compatibility: omitting `repos`/`prs` defaults to `prs` mode. On Windows, if you want a global `gh-evidence` shortcut on `PATH`, add a `gh-evidence.cmd` wrapper containing `@echo off` and `python "<path-to-repo>\gh_evidence.py" %*`.
 
 ### Verification & Tests
 
-Run the zero-dependency offline unit test suite (28 tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts):
+Run the zero-dependency offline unit test suite (32 tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, `--user`/`--max-stars` & owner/open-load fields, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts):
 
 ```bash
 python -m unittest discover -s tests -v

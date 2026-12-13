@@ -286,6 +286,9 @@ class TestScoringAndNoiseFiltering(unittest.TestCase):
         gql_response = {
             "data": {
                 "repository": {
+                    "owner": {"__typename": "User"},
+                    "openIssues": {"totalCount": 3},
+                    "openPRs": {"totalCount": 1},
                     "rootTree": {
                         "entries": [
                             {"name": "src", "type": "tree"},
@@ -351,6 +354,9 @@ class TestScoringAndNoiseFiltering(unittest.TestCase):
         # Substantive PR #8 comes first; bot PR #7 excluded; chores #10/#9 backfill remaining 2 slots
         self.assertEqual([p["number"] for p in item.recent_prs], ["8", "10", "9"])
         self.assertEqual(item.activity_flag, "active")
+        self.assertEqual(item.owner_type, "User")
+        self.assertEqual(item.open_issues, 3)
+        self.assertEqual(item.open_prs, 1)
 
     def test_stale_legacy_repo_flagged_and_demoted_in_relevance_rerank(self) -> None:
         today = dt.date.today()
@@ -736,6 +742,7 @@ class TestCliAndJsonContract(unittest.TestCase):
                     "nameWithOwner": "owner/mcp-kit",
                     "url": "https://github.com/owner/mcp-kit",
                     "description": "Production MCP toolkit",
+                    "owner": {"__typename": "Organization"},
                     "stargazerCount": 1200,
                     "forkCount": 80,
                     "isArchived": False,
@@ -751,6 +758,8 @@ class TestCliAndJsonContract(unittest.TestCase):
         }
 
         def fake_enrich(item: ge.RepoItem) -> None:
+            item.open_issues = 12
+            item.open_prs = 4
             item.root_entries = ["src/", "pyproject.toml"]
             item.readme_excerpt = "Production MCP toolkit"
             item.latest_release = {"tag": "v1.2.0", "date": "2026-12-01", "summary": "Release notes"}
@@ -776,7 +785,7 @@ class TestCliAndJsonContract(unittest.TestCase):
         payload = json.loads(out_buf.getvalue())
         self.assertEqual(set(payload.keys()), {"meta", "results"})
         self.assertEqual(payload["meta"]["mode"], "repos")
-        for key in ("query", "org", "lang", "sort", "min_stars", "since", "created_since", "elapsed_ms", "stats", "warnings", "search_query"):
+        for key in ("query", "org", "user", "lang", "sort", "min_stars", "max_stars", "since", "created_since", "elapsed_ms", "stats", "warnings", "search_query"):
             self.assertIn(key, payload["meta"])
         self.assertEqual(len(payload["results"]), 1)
         row = payload["results"][0]
@@ -786,6 +795,9 @@ class TestCliAndJsonContract(unittest.TestCase):
             "description",
             "stars",
             "forks",
+            "owner_type",
+            "open_issues",
+            "open_prs",
             "language",
             "license",
             "created_at",
@@ -800,6 +812,9 @@ class TestCliAndJsonContract(unittest.TestCase):
         ):
             self.assertIn(key, row)
         self.assertEqual(row["repo"], "owner/mcp-kit")
+        self.assertEqual(row["owner_type"], "Organization")
+        self.assertEqual(row["open_issues"], 12)
+        self.assertEqual(row["open_prs"], 4)
         self.assertEqual(row["root_entries"], ["src/", "pyproject.toml"])
 
     def test_prs_json_contract_fields(self) -> None:
@@ -987,6 +1002,104 @@ class TestCliAndJsonContract(unittest.TestCase):
             md,
         )
         self.assertNotIn("Fix adapter timeout (https://", md)
+
+    def test_repos_user_max_stars_and_validation(self) -> None:
+        seen_queries: list[str] = []
+
+        def fake_query_graphql(graphql: str, search_query: str, limit: int, after: str | None = None):
+            seen_queries.append(search_query)
+            return {"repositoryCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}
+
+        parser = ge.build_parser()
+        with mock.patch.object(ge, "query_graphql", side_effect=fake_query_graphql):
+            # --user allows empty query, strips leading @, defaults min_stars to 0
+            args_user = parser.parse_args(["repos", "--user", "@oil-oil", "--sort", "stars"])
+            meta_user, _ = ge.search_repos(args_user)
+            self.assertEqual(meta_user["user"], "oil-oil")
+            self.assertEqual(meta_user["min_stars"], 0)
+            self.assertIn("user:oil-oil", meta_user["search_query"])
+            self.assertNotIn("stars:>=", meta_user["search_query"])
+            md_user = ge.format_repos_markdown(meta_user, [])
+            self.assertIn("# GitHub Repo Analysis: `user:oil-oil` (user:oil-oil |", md_user)
+
+            # --min-stars + --max-stars produces bounded range qualifier
+            args_mid = parser.parse_args(
+                ["repos", "topic:agent-skills", "--min-stars", "1000", "--max-stars", "8000", "--sort", "stars"]
+            )
+            meta_mid, _ = ge.search_repos(args_mid)
+            self.assertIn("stars:1000..8000", meta_mid["search_query"])
+            self.assertEqual(meta_mid["max_stars"], 8000)
+            self.assertIn("global ★1000..8000", ge.format_repos_markdown(meta_mid, []))
+
+            # --max-stars below default 100 auto-clamps default min_stars to 0
+            args_low = parser.parse_args(["repos", "mcp", "--max-stars", "50"])
+            meta_low, _ = ge.search_repos(args_low)
+            self.assertEqual(meta_low["min_stars"], 0)
+            self.assertIn("stars:0..50", meta_low["search_query"])
+
+            # Invalid combinations raise ValueError
+            with self.assertRaisesRegex(ValueError, "Cannot combine --user and --org"):
+                ge.search_repos(parser.parse_args(["repos", "--user", "oil-oil", "--org", "openai"]))
+            with self.assertRaisesRegex(ValueError, "cannot exceed --max-stars"):
+                ge.search_repos(parser.parse_args(["repos", "mcp", "--min-stars", "5000", "--max-stars", "1000"]))
+            with self.assertRaisesRegex(ValueError, "--max-stars must be >= 0"):
+                ge.search_repos(parser.parse_args(["repos", "mcp", "--max-stars", "-1"]))
+
+    def test_format_repos_markdown_renders_owner_type_and_open_load(self) -> None:
+        meta = {
+            "query": "topic:agent-skills",
+            "org": None,
+            "user": None,
+            "min_stars": 1000,
+            "max_stars": 8000,
+            "since": "2026-06-01",
+            "created_since": None,
+            "lang": None,
+            "elapsed_ms": 80,
+            "stats": {
+                "candidates": 2,
+                "total_matches": 2,
+                "filtered_lists_or_books": 0,
+                "filtered_inactive_or_empty": 0,
+            },
+            "warnings": [],
+        }
+        items = [
+            ge.RepoItem(
+                repo="oil-oil/oil-ui",
+                url="https://github.com/oil-oil/oil-ui",
+                description="UI design skill",
+                stars=4569,
+                forks=269,
+                language="Python",
+                license_id="MIT",
+                created_at="2026-09-30",
+                pushed_at="2026-12-12",
+                owner_type="User",
+                open_issues=3,
+                open_prs=0,
+            ),
+            ge.RepoItem(
+                repo="NVIDIA/SkillEvaluator",
+                url="https://github.com/NVIDIA/SkillEvaluator",
+                description="Skill eval",
+                stars=5000,
+                forks=120,
+                language="Python",
+                license_id="Apache-2.0",
+                created_at="2026-06-24",
+                pushed_at="2026-12-09",
+                owner_type="Organization",
+                open_issues=14,
+                open_prs=5,
+            ),
+        ]
+        md = ge.format_repos_markdown(meta, items)
+        self.assertIn("(global ★1000..8000 | pushed>=2026-06-01)", md)
+        self.assertIn("## 1. [oil-oil/oil-ui](https://github.com/oil-oil/oil-ui) (★4569 | ⑂269 | User | Python | MIT)", md)
+        self.assertIn("- **Created**: `2026-09-30` | **Last Push**: `2026-12-12` | **Open**: 3 issues / 0 PRs", md)
+        self.assertIn("## 2. [NVIDIA/SkillEvaluator](https://github.com/NVIDIA/SkillEvaluator) (★5000 | ⑂120 | Org | Python | Apache-2.0)", md)
+        self.assertIn("- **Created**: `2026-06-24` | **Last Push**: `2026-12-09` | **Open**: 14 issues / 5 PRs", md)
 
 
 if __name__ == "__main__":

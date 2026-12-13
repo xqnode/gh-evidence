@@ -1546,6 +1546,7 @@ query SearchRepos($q: String!, $limit: Int!, $after: String) {
         nameWithOwner
         url
         description
+        owner { __typename }
         stargazerCount
         forkCount
         isArchived
@@ -1569,6 +1570,9 @@ query SearchRepos($q: String!, $limit: Int!, $after: String) {
 REPO_ENRICH_GRAPHQL = """
 query EnrichRepo($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
+    owner { __typename }
+    openIssues: issues(states: OPEN) { totalCount }
+    openPRs: pullRequests(states: OPEN) { totalCount }
     rootTree: object(expression: "HEAD:") {
       ... on Tree {
         entries {
@@ -1683,6 +1687,9 @@ class RepoItem:
     license_id: str
     created_at: str
     pushed_at: str
+    owner_type: str = ""  # "User" | "Organization" | ""
+    open_issues: int | None = None
+    open_prs: int | None = None
     topics: list[str] = field(default_factory=list)
     root_entries: list[str] = field(default_factory=list)
     readme_excerpt: str = ""
@@ -1803,6 +1810,15 @@ def _fetch_repo_enrichment(item: RepoItem) -> str | None:
     if not repo_data and "errors" in res:
         return f"Repo enrich failed for {item.repo}: {res['errors']}"
 
+    if not item.owner_type:
+        item.owner_type = (repo_data.get("owner") or {}).get("__typename") or ""
+    open_issues_obj = repo_data.get("openIssues")
+    if isinstance(open_issues_obj, dict) and open_issues_obj.get("totalCount") is not None:
+        item.open_issues = int(open_issues_obj["totalCount"])
+    open_prs_obj = repo_data.get("openPRs")
+    if isinstance(open_prs_obj, dict) and open_prs_obj.get("totalCount") is not None:
+        item.open_prs = int(open_prs_obj["totalCount"])
+
     # Root directory layout: directories first, then stack/build manifests ahead of boilerplate
     entries = (repo_data.get("rootTree") or {}).get("entries") or []
     dirs = sorted(e["name"] + "/" for e in entries if e and e.get("type") == "tree" and not e["name"].startswith("."))
@@ -1900,7 +1916,23 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
     since_raw = args.since
     since_date = None if (since_raw and since_raw.strip().lower() == "all") else parse_since(since_raw)
     created_date = parse_since(args.created_since)
-    min_stars = args.min_stars if args.min_stars is not None else (0 if args.org else 100)
+    org_filter = (getattr(args, "org", None) or "").strip().lstrip("@") or None
+    user_filter = (getattr(args, "user", None) or "").strip().lstrip("@") or None
+    if org_filter and user_filter:
+        raise ValueError("Cannot combine --user and --org; pass only one.")
+
+    max_stars = getattr(args, "max_stars", None)
+    if max_stars is not None and max_stars < 0:
+        raise ValueError("--max-stars must be >= 0.")
+    if args.min_stars is not None:
+        if args.min_stars < 0:
+            raise ValueError("--min-stars must be >= 0.")
+        min_stars = args.min_stars
+        if max_stars is not None and min_stars > max_stars:
+            raise ValueError(f"--min-stars ({min_stars}) cannot exceed --max-stars ({max_stars}).")
+    else:
+        default_min = 0 if (org_filter or user_filter) else 100
+        min_stars = 0 if (max_stars is not None and max_stars < default_min) else default_min
 
     query_parts: list[str] = []
     for ph in args.phrase or []:
@@ -1911,11 +1943,13 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
     if raw_query:
         query_parts.append(raw_query)
     effective_query = " ".join(query_parts).strip()
-    if not effective_query:
-        raise ValueError("Provide a search query or at least one --phrase.")
+    if not effective_query and not (org_filter or user_filter):
+        raise ValueError("Provide a search query, --phrase, --user, or --org.")
 
-    q_tokens: list[str] = [effective_query, "fork:false", "archived:false"]
-    if min_stars > 0:
+    q_tokens: list[str] = ([effective_query] if effective_query else []) + ["fork:false", "archived:false"]
+    if max_stars is not None:
+        q_tokens.append(f"stars:{min_stars}..{max_stars}")
+    elif min_stars > 0:
         q_tokens.append(f"stars:>={min_stars}")
     if since_date:
         q_tokens.append(f"pushed:>={since_date}")
@@ -1923,8 +1957,10 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
         q_tokens.append(f"created:>={created_date}")
     if args.lang:
         q_tokens.append(f"language:{args.lang}")
-    if args.org:
-        q_tokens.append(f"org:{args.org}")
+    if org_filter:
+        q_tokens.append(f"org:{org_filter}")
+    elif user_filter:
+        q_tokens.append(f"user:{user_filter}")
 
     sort_map = {
         "stars": "sort:stars-desc",
@@ -1977,6 +2013,7 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
                 license_id=((node.get("licenseInfo") or {}).get("spdxId") or "None"),
                 created_at=(node.get("createdAt") or "")[:10],
                 pushed_at=(node.get("pushedAt") or "")[:10],
+                owner_type=((node.get("owner") or {}).get("__typename") or ""),
                 topics=topics,
                 search_rank=rank_offset + idx,
             )
@@ -2022,10 +2059,12 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
     meta = {
         "mode": "repos",
         "query": effective_query,
-        "org": args.org,
+        "org": org_filter,
+        "user": user_filter,
         "lang": args.lang,
         "sort": args.sort,
         "min_stars": min_stars,
+        "max_stars": max_stars,
         "since": since_date,
         "created_since": created_date,
         "elapsed_ms": elapsed_ms,
@@ -2038,15 +2077,29 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
 
 def format_repos_markdown(meta: dict[str, Any], items: list[RepoItem]) -> str:
     lines: list[str] = []
-    scope_parts = [f"org:{meta['org']}" if meta["org"] else f"global ★>={meta['min_stars']}"]
-    if meta["since"]:
+    owner_scope = (
+        f"user:{meta['user']}"
+        if meta.get("user")
+        else (f"org:{meta['org']}" if meta.get("org") else "global")
+    )
+    min_stars = meta.get("min_stars", 0)
+    max_stars = meta.get("max_stars")
+    if max_stars is not None:
+        star_scope = f"★{min_stars}..{max_stars}"
+    elif owner_scope == "global" or min_stars > 0:
+        star_scope = f"★>={min_stars}"
+    else:
+        star_scope = ""
+    scope_parts = [f"{owner_scope} {star_scope}".strip()]
+    if meta.get("since"):
         scope_parts.append(f"pushed>={meta['since']}")
-    if meta["created_since"]:
+    if meta.get("created_since"):
         scope_parts.append(f"created>={meta['created_since']}")
-    if meta["lang"]:
+    if meta.get("lang"):
         scope_parts.append(f"lang:{meta['lang']}")
 
-    lines.append(f"# GitHub Repo Analysis: `{meta['query']}` ({' | '.join(scope_parts)})")
+    title_query = meta.get("query") or owner_scope
+    lines.append(f"# GitHub Repo Analysis: `{title_query}` ({' | '.join(scope_parts)})")
     stats = meta["stats"]
     total_note = f" / {stats['total_matches']} total" if stats.get("total_matches") is not None else ""
     lines.append(
@@ -2068,12 +2121,21 @@ def format_repos_markdown(meta: dict[str, Any], items: list[RepoItem]) -> str:
     for idx, it in enumerate(items, start=1):
         lines.append("")
         flag_tag = f" [{it.activity_flag.replace('_', '-')}]" if it.activity_flag != "active" else ""
-        lines.append(
-            f"## {idx}. [{it.repo}]({it.url}) (★{it.stars} | ⑂{it.forks} | {it.language} | {it.license_id}){flag_tag}"
-        )
+        owner_label = "Org" if it.owner_type == "Organization" else it.owner_type
+        meta_parts = [f"★{it.stars}", f"⑂{it.forks}"]
+        if owner_label:
+            meta_parts.append(owner_label)
+        meta_parts.extend([it.language, it.license_id])
+        lines.append(f"## {idx}. [{it.repo}]({it.url}) ({' | '.join(meta_parts)}){flag_tag}")
+        open_parts: list[str] = []
+        if it.open_issues is not None:
+            open_parts.append(f"{it.open_issues} issues")
+        if it.open_prs is not None:
+            open_parts.append(f"{it.open_prs} PRs")
+        open_str = f" | **Open**: {' / '.join(open_parts)}" if open_parts else ""
         topic_str = f" | **Topics**: `{', '.join(it.topics)}`" if it.topics else ""
         lines.append(
-            f"- **Created**: `{it.created_at}` | **Last Push**: `{it.pushed_at}`{topic_str}"
+            f"- **Created**: `{it.created_at}` | **Last Push**: `{it.pushed_at}`{open_str}{topic_str}"
         )
         if it.description:
             lines.append(f"- **Pitch**: {it.description}")
@@ -2100,6 +2162,9 @@ def serialize_repo_item(it: RepoItem) -> dict[str, Any]:
         "description": it.description,
         "stars": it.stars,
         "forks": it.forks,
+        "owner_type": it.owner_type or None,
+        "open_issues": it.open_issues,
+        "open_prs": it.open_prs,
         "language": it.language,
         "license": it.license_id,
         "created_at": it.created_at,
@@ -2191,12 +2256,19 @@ def _add_repos_args(p: argparse.ArgumentParser) -> None:
         help="Exact phrase to wrap in quotes safely across Windows cmd/PowerShell (repeatable)",
     )
     p.add_argument("--org", help="Limit to a GitHub organization")
+    p.add_argument("--user", help="Limit to a GitHub user account, e.g. oil-oil")
     p.add_argument("--lang", help="Filter by primary programming language, e.g. Python, TypeScript, Rust")
     p.add_argument(
         "--min-stars",
         type=int,
         default=None,
-        help="Minimum stars (default: 100 globally, 0 with --org)",
+        help="Minimum stars (default: 100 globally, 0 with --org/--user or small --max-stars)",
+    )
+    p.add_argument(
+        "--max-stars",
+        type=int,
+        default=None,
+        help="Maximum stars (e.g. 8000 to inspect mid-tier repos without megarepo crowding)",
     )
     p.add_argument(
         "--since",
