@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -728,8 +729,10 @@ class TestErrorHandlingDegradationAndPagination(unittest.TestCase):
 
 
 SCRIPT_PATH = Path(__file__).resolve().parent.parent / "gh_evidence.py"
-GLOBAL_CMD_PATH = Path(r"D:\soft\bin\gh-evidence.cmd")
-SKILL_SHIM_PATH = Path(r"C:\Users\Administrator\.agents\skills\gh-evidence\gh_evidence.py")
+_GLOBAL_CMD_ENV = os.environ.get("GH_EVIDENCE_GLOBAL_CMD", "").strip()
+_SKILL_SHIM_ENV = os.environ.get("GH_EVIDENCE_SKILL_SHIM", "").strip()
+GLOBAL_CMD_PATH = Path(_GLOBAL_CMD_ENV) if _GLOBAL_CMD_ENV else None
+SKILL_SHIM_PATH = Path(_SKILL_SHIM_ENV) if _SKILL_SHIM_ENV else None
 
 
 class TestCliAndJsonContract(unittest.TestCase):
@@ -925,8 +928,12 @@ class TestCliAndJsonContract(unittest.TestCase):
         args_prs = parser.parse_args(["prs", "mcp", "tool", "--repo", "pydantic/pydantic-ai"])
         self.assertEqual(ge._join_query(args_prs.query), "mcp tool")
 
-    @unittest.skipUnless(GLOBAL_CMD_PATH.exists(), "Local global gh-evidence.cmd not installed")
+    @unittest.skipUnless(
+        GLOBAL_CMD_PATH is not None and GLOBAL_CMD_PATH.exists(),
+        "Set GH_EVIDENCE_GLOBAL_CMD to run optional local wrapper smoke test",
+    )
     def test_global_cmd_wrapper_smoke(self) -> None:
+        assert GLOBAL_CMD_PATH is not None
         proc = subprocess.run(
             ["cmd", "/c", str(GLOBAL_CMD_PATH), "--help"],
             capture_output=True,
@@ -939,8 +946,12 @@ class TestCliAndJsonContract(unittest.TestCase):
         self.assertIn("repos", proc.stdout)
         self.assertIn("prs", proc.stdout)
 
-    @unittest.skipUnless(SKILL_SHIM_PATH.exists(), "Local skill forwarding shim not installed")
+    @unittest.skipUnless(
+        SKILL_SHIM_PATH is not None and SKILL_SHIM_PATH.exists(),
+        "Set GH_EVIDENCE_SKILL_SHIM to run optional local skill shim smoke test",
+    )
     def test_skill_forwarding_shim_smoke(self) -> None:
+        assert SKILL_SHIM_PATH is not None
         proc = subprocess.run(
             [sys.executable, str(SKILL_SHIM_PATH), "repos", "--help"],
             capture_output=True,

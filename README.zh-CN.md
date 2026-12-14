@@ -184,14 +184,14 @@ python gh_evidence.py repos "mcp server" --lang Python --top 3 --format json
 ```
 
 - **通用参数**：`--phrase`（精确短语，可重复）、`--org`、`--min-stars`（全局默认 `100`，指定 `--repo`/`--org` 自动归 `0`）、`--since`（支持 `YYYY-MM-DD` / `90d` / `6m` / `18m` / `2y`；`repos` 模式默认 `6m` 且支持传 `all` 取消时间窗）、`--top`（默认 `5`）、`--sort`、`--format md|json`。
-- **`repos` 专属**：`--created-since`、`--lang`、`--candidates`（默认 `25`，最大 `40`）、`--include-lists`、`--sort relevance|stars|updated`（显式指定 `--sort` 时严格保留 GitHub 原排序）。
+- **`repos` 专属**：`--user`、`--max-stars`、`--created-since`、`--lang`、`--candidates`（默认 `25`，最大 `40`）、`--include-lists`、`--sort relevance|stars|updated`（显式指定 `--sort` 时严格保留 GitHub 原排序；输出含 `User`/`Org` 归属类型与 Open Issues/PRs 负载）。
 - **`prs` 专属**：`--repo`、`--kind all|pr|issue`、`--match-in title-body|title|all`、`--sort auto|relevance|interactions|reactions|updated`、`--candidates`（全局双路默认 PR `50` / Issue `25` 以平衡耗时与召回，如需拉满 Issue 路可传 `--candidates 50`；单仓/组织默认 `20`）、`--max-diff-lines`（默认 `30`）、`--no-diff`。
 
 > 向后兼容：省略 `repos`/`prs` 子命令时默认按 `prs` 模式执行。Windows 若希望全局直接输入 `gh-evidence`，可在 `PATH` 目录下新建 `gh-evidence.cmd`，内容为 `@echo off` 与 `python "<仓库路径>\gh_evidence.py" %*`。
 
 ### 测试与验收
 
-运行零依赖离线单元测试套件（28 条用例，覆盖 diff 截断与预算守恒、评分降权、文集过滤、补页去重、部分失败降级、CLI 退出码与 JSON 字段契约）：
+运行零依赖离线单元测试套件（共 33 条用例：31 条离线单测覆盖 diff 截断与预算守恒、评分降权、文集过滤、`--user`/`--max-stars` 与归属/负载字段、补页去重、部分失败降级、CLI 退出码与 JSON 字段契约，另含 2 条环境变量控制的可选本机安装冒烟）：
 
 ```bash
 python -m unittest discover -s tests -v
@@ -212,7 +212,7 @@ gh-evidence/
 ├── SKILL.md                     # Agent Skill 主指令（支持 /gh-evidence）
 ├── gh_evidence.py               # 0 依赖双模式 GitHub 检索与取证 CLI
 ├── tests/
-│   └── test_gh_evidence.py      # 离线单元测试套件（28 条用例）
+│   └── test_gh_evidence.py      # 离线单元测试套件（33 条用例：31 条离线 + 2 条可选冒烟）
 ├── examples/
 │   └── eval-cases.md            # 安装后路由、调用上限与 0 命中降级验收用例
 ├── llms.txt                     # 面向 AI 检索与 RAG 的机器可读索引

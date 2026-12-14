@@ -20,14 +20,14 @@
 
 - Dual-mode single-file Python 3.10+ stdlib CLI (`python gh_evidence.py <repos|prs> ...`; omitting the subcommand defaults to `prs`).
 - Shared flags: `--phrase` (repeatable, Windows-safe exact phrase), `--org`, `--min-stars` (default `100` globally, `0` with `--repo`/`--org`), `--since` (`YYYY-MM-DD`, `90d`, `6m`, `18m`, `2y`; `repos` defaults to `6m` and also accepts `all`), `--top` (default `5`), `--sort`, `--format md|json`.
-- `repos` flags: `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated`.
+- `repos` flags: `--user`, `--max-stars`, `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated`.
 - `prs` flags: `--repo`, `--kind all|pr|issue`, `--match-in title-body|title|all`, `--sort auto|relevance|interactions|reactions|updated`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue; repo/org defaults to `20`; max `50`), `--max-diff-lines` (default `30`), `--no-diff`.
 
 ## Core Files
 
 - [SKILL.md](SKILL.md): Main Agent Skill instructions (trigger command: `/gh-evidence`).
 - [gh_evidence.py](gh_evidence.py): Zero-dependency dual-mode GitHub search & engineering evidence CLI.
-- [tests/test_gh_evidence.py](tests/test_gh_evidence.py): Offline `unittest` suite (28 tests).
+- [tests/test_gh_evidence.py](tests/test_gh_evidence.py): Offline `unittest` suite (33 tests: 31 offline + 2 optional env-gated local install smoke tests).
 - [examples/eval-cases.md](examples/eval-cases.md): 5 post-install skill routing, call-ceiling, and zero-hit degradation eval cases.
 - [README.md](README.md): English documentation.
 - [README.zh-CN.md](README.zh-CN.md): Simplified Chinese documentation.

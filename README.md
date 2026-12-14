@@ -191,7 +191,7 @@ python gh_evidence.py repos "mcp server" --lang Python --top 3 --format json
 
 ### Verification & Tests
 
-Run the zero-dependency offline unit test suite (32 tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, `--user`/`--max-stars` & owner/open-load fields, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts):
+Run the zero-dependency offline unit test suite (33 tests total: 31 always-on offline tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, `--user`/`--max-stars` & owner/open-load fields, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts, plus 2 optional env-gated local install smoke tests):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -212,7 +212,7 @@ gh-evidence/
 ├── SKILL.md                     # Agent Skill instructions (/gh-evidence)
 ├── gh_evidence.py               # Zero-dependency dual-mode GitHub search & evidence CLI
 ├── tests/
-│   └── test_gh_evidence.py      # Offline unittest suite (28 tests)
+│   └── test_gh_evidence.py      # Offline unittest suite (33 tests: 31 offline + 2 env-gated)
 ├── examples/
 │   └── eval-cases.md            # 5 post-install skill routing & degradation eval cases
 ├── llms.txt                     # Machine-readable index for AI retrieval / RAG
