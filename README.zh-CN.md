@@ -83,42 +83,42 @@ npx skills add xqnode/gh-evidence -g
 
 ## 真实实测输出示例
 
-### 1. `repos` 模式 — Python 浏览器自动化 Agent 横向选型（Top 5 耗时 `5.87s`，约 `~2,696 tokens`）
+### 1. `repos` 模式 — Python Agentic RAG 项目横向选型（Top 5 耗时 `5.8s`，约 `~2.7k tokens`；加 `--no-readme` 约 `~2.1k`）
 
 ```bash
-python gh_evidence.py repos "browser agent" --lang Python --since 6m --top 5
+python gh_evidence.py repos "agentic rag" --lang Python --since 6m --top 5
 ```
 
 实跑输出节选：
 
 ```markdown
-# GitHub Repo Analysis: `browser agent` (global ★>=100 | pushed>=2026-06-09 | lang:Python)
-- **Stats**: 5 engineering repos returned in 5738ms (candidates: 25 / 76 total, filtered: 1 awesome/lists/books, 0 archived/fork/empty)
+# GitHub Repo Analysis: `agentic rag` (global ★>=100 | pushed>=2026-06-18 | lang:Python)
+- **Stats**: 5 engineering repos returned in 5739ms (candidates: 25 / 236 total, filtered: 4 awesome/lists/books, 0 archived/fork/empty)
 
-## 1. [browser-use/browser-use ★122876 | ⑂13767 | Python | MIT]
-- **Repo**: https://github.com/browser-use/browser-use | **Created**: `2024-10-31` | **Last Push**: `2026-12-06`
-- **Pitch**: Browser Use: open source browser agent infrastructure
-- **Root Layout**: `bin/`, `browser_use/`, `docker/`, `examples/`, `scripts/`, `skills/`, `static/`, `tests/`, `Dockerfile`, `pyproject.toml`, ...
-- **Latest Release**: `1.0.11` (2026-12-02) — Use browser-harness 0.1.14: captcha in CLI and MCP...
+## 1. [volcengine/OpenViking](https://github.com/volcengine/OpenViking) (★43662 | ⑂3690 | Org | Python | AGPL-3.0)
+- **Created**: `2026-01-05` | **Last Push**: `2026-12-14` | **Open**: 586 issues / 1315 PRs | **Topics**: `context-database, agentic-rag, agent-memory, self-evolving, agent-plugins, dsh-plugin`
+- **Pitch**: Self-evolving Context Database for AI Agents. Unify Agent Memory, Knowledge RAG and Skills.
+- **Root Layout**: `agent-plugins/`, `benchmark/`, `bot/`, `crates/`, `deploy/`, `docs/`, `examples/`, `frontend/`, `integrations/`, `Cargo.toml`, `Dockerfile`, `Makefile`, `docker-compose.yml`, `pyproject.toml`, `setup.py`
+- **Latest Release**: `v0.5.9` (2026-12-14) — ...
 - **Recent Merged PRs**:
-  - `#6624` (2026-12-06): 0.13.x: scrub Browser Use keys, CDP tokens, webhook secrets and JWTs from every telemetry event
+  - [#9353](https://github.com/volcengine/OpenViking/pull/9353) (2026-12-14): feat(superagent): resume fresh sessions from SQLite and switch OpenViking from now on
 ```
 
-### 2. `prs` 模式 — 单仓 Bug 修复下钻（Top 5 耗时 `8.65s`，约 `~3.0k tokens`）
+### 2. `prs` 模式 — 单仓 Bug 修复下钻（Top 5 耗时 `6.9s`，含 diff 约 `~4.1k tokens`）
 
 ```bash
 python gh_evidence.py prs mcp tool --repo pydantic/pydantic-ai --top 5
 ```
 
-实跑输出节选（自动跳过无关前导行，直接锚定核心 `+/-` 修复代码）：
+实跑输出节选（源码优先于测试/生成文件，自动跳过前导 import/文档字符串，直接锚定核心 `+/-` 修复代码）：
 
 ````markdown
 # GitHub Evidence: `mcp tool` (pydantic/pydantic-ai)
-- **Stats**: 5 verified results returned in 8519ms (candidates: 40 / 472 total, filtered: 0 low-star, 0 unmerged/not-planned/duplicate, 0 empty-diff)
+- **Stats**: 5 verified results returned in 6766ms (candidates: 40 / 544 total, filtered: 0 low-star, 0 unmerged/not-planned/duplicate, 0 empty-diff)
 
-## 1. [pydantic/pydantic-ai ★21553] #14563 Fix `MCPToolset` caching a stale tool list when `tools/list_changed` arrives mid-listing
-- **PR**: https://github.com/pydantic/pydantic-ai/pull/14563 | **Merged**: `2026-11-27` | **Diff**: `2 files (+66/-2)`
-- **Linked Issue**: #14553 [P2] `MCPToolset` caches a stale tool list when `tools/list_changed` arrives while `tools/list` is in flight
+## 4. [pydantic/pydantic-ai](https://github.com/pydantic/pydantic-ai) (★21701) — [#14563](https://github.com/pydantic/pydantic-ai/pull/14563) Fix `MCPToolset` caching a stale tool list when `tools/list_changed` arrives mid-listing
+- **Merged**: `2026-11-27` | **Diff**: `2 files (+66/-2)` | **Reactions**: `0`
+- **Linked Issue**: [#14553](https://github.com/pydantic/pydantic-ai/issues/14553) [P2] `MCPToolset` caches a stale tool list when `tools/list_changed` arrives while `tools/list` is in flight
 - **Key Files**: `pydantic_ai_slim/pydantic_ai/mcp.py` (+7/-1), `tests/test_mcp.py` (+59/-1)
 ```diff
 # pydantic_ai_slim/pydantic_ai/mcp.py (modified)
@@ -144,7 +144,7 @@ python gh_evidence.py prs mcp tool --repo pydantic/pydantic-ai --top 5
 | **单轮工具调用数** | 5–10+ 次串行试错 | 0 | **最多 1–2 次**（Skill 硬上限） |
 | **噪声过滤** | 充斥 `awesome-*`、未合并 PR、机器人回复、锁文件 | 不适用 | **内置去噪**：过滤清单/文集、未合并/重复 Issue、机器人与触发指令、锁文件，并对 `docs:`/`chore:` 降权 |
 | **Diff 信息密度** | 原始 diff 极易撑爆上下文 | 容易幻觉 API 或给出过期方案 | **围绕真实 `+/-` 改动取窗口**，严格守住行数上限（默认每 PR `<= 30` 行） |
-| **Token 消耗（Top 5）** | 常见 15k–40k+ tokens | 0（未验证） | **~2.5k–3.5k tokens**（紧凑 Markdown 或 JSON） |
+| **Token 消耗（Top 5）** | 常见 15k–40k+ tokens | 0（未验证） | **~2.0k–4.2k tokens**（`repos` ~2.7k / 加 `--no-readme` 约 ~2.1k；`prs` 含 diff ~4.0k） |
 | **运行依赖** | 自定义脚本 / MCP 服务 | 无 | **零第三方依赖**（Python 3.10+ 标准库 + 已登录的 `gh` CLI） |
 
 ## 工作原理
@@ -184,14 +184,14 @@ python gh_evidence.py repos "mcp server" --lang Python --top 3 --format json
 ```
 
 - **通用参数**：`--phrase`（精确短语，可重复）、`--org`、`--min-stars`（全局默认 `100`，指定 `--repo`/`--org` 自动归 `0`）、`--since`（支持 `YYYY-MM-DD` / `90d` / `6m` / `18m` / `2y`；`repos` 模式默认 `6m` 且支持传 `all` 取消时间窗）、`--top`（默认 `5`）、`--sort`、`--format md|json`。
-- **`repos` 专属**：`--user`、`--max-stars`、`--created-since`、`--lang`、`--candidates`（默认 `25`，最大 `40`）、`--include-lists`、`--sort relevance|stars|updated`（显式指定 `--sort` 时严格保留 GitHub 原排序；输出含 `User`/`Org` 归属类型与 Open Issues/PRs 负载）。
-- **`prs` 专属**：`--repo`、`--kind all|pr|issue`、`--match-in title-body|title|all`、`--sort auto|relevance|interactions|reactions|updated`、`--candidates`（全局双路默认 PR `50` / Issue `25` 以平衡耗时与召回，如需拉满 Issue 路可传 `--candidates 50`；单仓/组织默认 `20`）、`--max-diff-lines`（默认 `30`）、`--no-diff`。
+- **`repos` 专属**：`--user`、`--max-stars`、`--created-since`、`--lang`（含空格语言名如 `"Jupyter Notebook"` 自动加引号）、`--candidates`（默认 `25`，最大 `40`）、`--include-lists`、`--no-readme`（跳过 README 拉取与输出，适合批量候选筛选）、`--sort relevance|stars|updated`（显式指定 `--sort` 时严格保留 GitHub 原排序；输出含 `User`/`Org` 归属类型、Open Issues/PRs 负载，并在最近更新的 20 条已合并 PR 中优先按合并时间倒序展示实质性 PR，维护类 PR 仅用于末尾补位）。
+- **`prs` 专属**：`--repo`（支持 `owner/repo` 或完整 GitHub 仓库 URL）、`--kind all|pr|issue`（双路中单路超时自动降级保留另一路并告警）、`--match-in title-body|title|all`、`--sort auto|relevance|interactions|reactions|updated`、`--candidates`（全局双路默认 PR `50` / Issue `25` 以平衡耗时与召回，如需拉满 Issue 路可传 `--candidates 50`；单仓/组织默认 `20`）、`--max-diff-lines`（默认 `30`）、`--no-diff`。
 
 > 向后兼容：省略 `repos`/`prs` 子命令时默认按 `prs` 模式执行。Windows 若希望全局直接输入 `gh-evidence`，可在 `PATH` 目录下新建 `gh-evidence.cmd`，内容为 `@echo off` 与 `python "<仓库路径>\gh_evidence.py" %*`。
 
 ### 测试与验收
 
-运行零依赖离线单元测试套件（共 33 条用例：31 条离线单测覆盖 diff 截断与预算守恒、评分降权、文集过滤、`--user`/`--max-stars` 与归属/负载字段、补页去重、部分失败降级、CLI 退出码与 JSON 字段契约，另含 2 条环境变量控制的可选本机安装冒烟）：
+运行零依赖离线单元测试套件（共 43 条用例：41 条离线单测覆盖源码优先 diff 排序、新增文件跳过前导 import 与预算守恒、GraphQL `Bot` 过滤与真实 `mergedAt` 排序、直推活跃度判定、双路单路降级、参数归一化与拼错保护、`--no-readme` / `--user` / `--max-stars`、补页去重、部分失败告警、CLI 退出码与 JSON 字段契约，另含 2 条环境变量控制的可选本机安装冒烟）：
 
 ```bash
 python -m unittest discover -s tests -v
@@ -212,7 +212,7 @@ gh-evidence/
 ├── SKILL.md                     # Agent Skill 主指令（支持 /gh-evidence）
 ├── gh_evidence.py               # 0 依赖双模式 GitHub 检索与取证 CLI
 ├── tests/
-│   └── test_gh_evidence.py      # 离线单元测试套件（33 条用例：31 条离线 + 2 条可选冒烟）
+│   └── test_gh_evidence.py      # 离线单元测试套件（43 条用例：41 条离线 + 2 条可选冒烟）
 ├── examples/
 │   └── eval-cases.md            # 安装后路由、调用上限与 0 命中降级验收用例
 ├── llms.txt                     # 面向 AI 检索与 RAG 的机器可读索引

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as dt
+import html
 import json
 import math
 import re
@@ -49,6 +50,19 @@ BOT_LOGIN_PATTERNS = (
     "cursor",
     "greptile",
     "copilot",
+    "mergify",
+    "release-please",
+    "pre-commit-ci",
+    "allcontributors",
+    "sourcery-ai",
+    "gemini-code-assist",
+    "qodo-merge-pro",
+    "ellipsis-dev",
+    "devin-ai-integration",
+    "sweep-ai",
+    "greenkeeper",
+    "imgbot",
+    "snyk-bot",
 )
 
 NOISE_FILENAMES = {
@@ -91,6 +105,14 @@ NOISE_EXTENSIONS = (
     ".csv",
     ".tsv",
     ".parquet",
+    "_gen.go",
+    ".pb.go",
+    "_pb2.py",
+    "_pb2.pyi",
+    ".generated.ts",
+    ".generated.js",
+    ".gen.ts",
+    ".g.dart",
 )
 
 NOISE_DIR_PARTS = ("/dist/", "/build/", "/vendor/", "/node_modules/", "/__snapshots__/")
@@ -181,7 +203,7 @@ query EnrichPR($owner: String!, $name: String!, $prNumber: Int!) {
       bodyText
       comments(last: 10) {
         nodes {
-          author { login }
+          author { __typename login }
           authorAssociation
           bodyText
           createdAt
@@ -189,7 +211,7 @@ query EnrichPR($owner: String!, $name: String!, $prNumber: Int!) {
       }
       reviews(last: 8) {
         nodes {
-          author { login }
+          author { __typename login }
           authorAssociation
           state
           bodyText
@@ -208,7 +230,7 @@ query EnrichIssue($owner: String!, $name: String!, $issueNumber: Int!) {
       bodyText
       comments(last: 10) {
         nodes {
-          author { login }
+          author { __typename login }
           authorAssociation
           bodyText
           createdAt
@@ -329,7 +351,17 @@ def run_gh(
         err = (proc.stderr or proc.stdout or "").strip()
         last_err = err
         err_low = err.lower()
-        if "auth login" in err_low or "not logged into" in err_low:
+        if any(
+            pat in err_low
+            for pat in (
+                "auth login",
+                "not logged into",
+                "bad credentials",
+                "http 401",
+                "requires authentication",
+                "authentication failed",
+            )
+        ):
             raise GhError("GitHub CLI is not authenticated. Run `gh auth login` first.")
         if "rate limit" in err_low:
             raise GhError(f"GitHub API rate limit hit: {err}")
@@ -352,13 +384,43 @@ def parse_since(since: str | None) -> str | None:
     if not m:
         raise ValueError(f"Invalid --since value '{since}'. Use YYYY-MM-DD or e.g. 90d, 18m, 2y.")
     n = int(m.group(1))
+    if n <= 0:
+        raise ValueError(f"Invalid --since value '{since}'. Duration must be > 0.")
     unit = m.group(2)
     days = n if unit == "d" else (n * 30 if unit == "m" else n * 365)
     target = dt.date.today() - dt.timedelta(days=days)
     return target.isoformat()
 
 
-def is_bot(login: str | None) -> bool:
+_REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_OWNER_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def normalize_repo_slug(raw: str) -> str:
+    """Accept `owner/repo` or a GitHub repo URL and return validated `owner/repo`."""
+    s = raw.strip()
+    s = re.sub(r"^https?://github\.com/", "", s, flags=re.IGNORECASE)
+    s = s.strip("/")
+    if s.lower().endswith(".git"):
+        s = s[:-4]
+    if not _REPO_SLUG_RE.fullmatch(s):
+        raise ValueError(f"Invalid --repo value '{raw}'. Expected 'owner/repo' or GitHub repo URL.")
+    return s
+
+
+def normalize_owner_filter(raw: str | None, flag_name: str) -> str | None:
+    """Validate and normalize --org or --user (strips optional leading `@`)."""
+    if raw is None:
+        return None
+    val = raw.strip().lstrip("@").strip()
+    if not val or not _OWNER_NAME_RE.fullmatch(val):
+        raise ValueError(f"Invalid {flag_name} value '{raw}'. Expected a GitHub username or organization name.")
+    return val
+
+
+def is_bot(login: str | None, typename: str | None = None) -> bool:
+    if typename == "Bot":
+        return True
     if not login:
         return True
     low = login.lower()
@@ -424,7 +486,8 @@ def clean_text(text: str | None, max_chars: int = 280) -> str:
             "live preview:",
             "what does this pr do?",
             "before submitting a pull request",
-            "template",
+            "pr template",
+            "pull request template",
         )):
             continue
         lines.append(s)
@@ -447,8 +510,9 @@ def extract_verdicts(
         if not rev:
             continue
         assoc = rev.get("authorAssociation") or ""
-        login = (rev.get("author") or {}).get("login")
-        if assoc not in TRUSTED_ASSOCIATIONS or is_bot(login):
+        author_obj = rev.get("author") or {}
+        login = author_obj.get("login")
+        if assoc not in TRUSTED_ASSOCIATIONS or is_bot(login, author_obj.get("__typename")):
             continue
         body = clean_text(rev.get("bodyText"), max_chars=260)
         if len(body) < 20 or is_bot_command(body):
@@ -472,8 +536,9 @@ def extract_verdicts(
         if not cmt:
             continue
         assoc = cmt.get("authorAssociation") or ""
-        login = (cmt.get("author") or {}).get("login")
-        if assoc not in TRUSTED_ASSOCIATIONS or is_bot(login):
+        author_obj = cmt.get("author") or {}
+        login = author_obj.get("login")
+        if assoc not in TRUSTED_ASSOCIATIONS or is_bot(login, author_obj.get("__typename")):
             continue
         body = clean_text(cmt.get("bodyText"), max_chars=260)
         if len(body) < 20 or is_bot_command(body):
@@ -506,17 +571,23 @@ def is_noise_file(filename: str) -> bool:
     return any(part in wrapped for part in NOISE_DIR_PARTS)
 
 
+_CAMEL_TEST_FILE_RE = re.compile(r"^Test[A-Z0-9_]|Tests?\.(?:java|kt|cs|swift|php|scala|cpp|cc|go)$")
+
+
 def file_priority(filename: str) -> tuple[int, str]:
     """Prefer core source files over tests, docs, and DB migrations when picking diff hunks."""
     low = filename.lower()
     wrapped = "/" + low
+    base_raw = filename.rsplit("/", 1)[-1]
     if any(tok in wrapped for tok in ("/migrations/", "/alembic/", "/db/migrate/", "/prisma/migrations/")):
         return (4, low)
-    if any(
-        tok in low
+    if _CAMEL_TEST_FILE_RE.search(base_raw) or any(
+        tok in wrapped
         for tok in (
-            "/test",
-            "test_",
+            "/test/",
+            "/tests/",
+            "/testing/",
+            "/test_",
             "_test.",
             ".spec.",
             ".test.",
@@ -524,6 +595,8 @@ def file_priority(filename: str) -> tuple[int, str]:
             ".e2e.",
             "/__tests__/",
             "/fixtures/",
+            "/testdata/",
+            "/conftest.py",
         )
     ):
         return (2, low)
@@ -647,14 +720,60 @@ def truncate_patch(patch: str, max_lines: int, query_terms: list[str] | None = N
             if lines[k - 1][0] != lines[k][0]:
                 transition = k
                 break
-        if transition is not None and transition - c_start >= core_cap:
-            before = max(1, core_cap // 2)
-            win_start = max(c_start, transition - before)
+        if transition is not None:
+            if transition - c_start >= core_cap:
+                before = max(1, core_cap // 2)
+                win_start = max(c_start, transition - before)
+                win_end = min(c_end, win_start + core_cap)
+                win_start = max(c_start, win_end - core_cap)
+            else:
+                win_start = c_start
+                win_end = c_start + core_cap
+        else:
+            # For large single-sign clusters (e.g. newly added files), skip leading
+            # import/docstring/comment boilerplate and anchor on query-matching code if present.
+            first_code = c_start
+            in_triple: str | None = None
+            in_import_parens = False
+            for k in range(c_start, c_end):
+                ln = lines[k]
+                body = ln[1:].strip() if ln and ln[0] in "+- " else ln.strip()
+                if in_triple is not None:
+                    if in_triple in body:
+                        in_triple = None
+                    continue
+                if in_import_parens:
+                    if ")" in body:
+                        in_import_parens = False
+                    continue
+                if body.startswith(('"""', "'''")):
+                    quote = body[:3]
+                    if body.count(quote) == 1:
+                        in_triple = quote
+                    continue
+                if body.startswith(("import ", "from ")) and "(" in body and ")" not in body:
+                    in_import_parens = True
+                    continue
+                if not _is_import_or_header_line(ln):
+                    first_code = k
+                    break
+
+            anchor = first_code
+            if terms:
+                best_hits = 0
+                for k in range(first_code, c_end):
+                    if _is_import_or_header_line(lines[k]):
+                        continue
+                    low_ln = lines[k].lower()
+                    hits = sum(1 for t in terms if t in low_ln)
+                    if hits > best_hits:
+                        best_hits = hits
+                        # Under tight budgets (<4 body lines), start directly on the matching line
+                        # so tail trimming for ellipsis markers cannot drop the matched line.
+                        anchor = max(first_code, k - 1) if body_budget >= 4 else k
+            win_start = anchor
             win_end = min(c_end, win_start + core_cap)
             win_start = max(c_start, win_end - core_cap)
-        else:
-            win_start = c_start
-            win_end = c_start + core_cap
 
     def _marker_count(ws: int, we: int) -> tuple[bool, bool]:
         need_top = (h_idx is not None and h_idx > 0) or (ws > b_start)
@@ -770,11 +889,11 @@ DIFF_QUERY_STOPWORDS = {
 
 LOW_SIGNAL_DOCS_RE = re.compile(r"^(?:docs?|documentation)(?:\([^)]*\))?!?:\s*", re.IGNORECASE)
 LOW_SIGNAL_CHORE_RE = re.compile(
-    r"^(?:chore|ci|build|style|i18n|l10n|revert)(?:\([^)]*\))?!?:\s*|^bump\s+|^release\s+v?\d",
+    r"^(?:chore|ci|build|style|i18n|l10n|revert|release)(?:\([^)]*\))?!?:\s*|^bump\s+|^release\s+v?\d",
     re.IGNORECASE,
 )
 RECENT_PR_NOISE_RE = re.compile(
-    r"^(?:chore\((?:deps|deps-dev|release|version)\)|build\(deps\)|bump\s+|merge\s+(?:branch|pull\s+request))|\bcodeowners\b",
+    r"^(?:(?:chore|ci|build|release)(?:\([^)]*\))?!?:\s*|release\s+v?\d|bump\s+|merge\s+(?:branch|pull\s+request))|\bcodeowners\b",
     re.IGNORECASE,
 )
 
@@ -1085,6 +1204,9 @@ def compute_score(item: EvidenceItem) -> float:
     )
 
 
+_IN_QUALIFIER_RE = re.compile(r"(?:^|\s)in:(?:title|body|comments)(?:,(?:title|body|comments))*\b", re.IGNORECASE)
+
+
 def build_search_query(
     query: str,
     kind: str,
@@ -1110,9 +1232,9 @@ def build_search_query(
         parts.append(f"org:{org}")
 
     q_clean = query.strip()
-    if match_in == "title" and "in:" not in q_clean:
+    if match_in == "title" and not _IN_QUALIFIER_RE.search(q_clean):
         parts.append("in:title")
-    elif match_in == "title-body" and "in:" not in q_clean:
+    elif match_in == "title-body" and not _IN_QUALIFIER_RE.search(q_clean):
         parts.append("in:title,body")
 
     sort_map = {
@@ -1208,16 +1330,17 @@ def format_markdown(meta: dict[str, Any], items: list[EvidenceItem]) -> str:
 
     for idx, it in enumerate(items, start=1):
         lines.append("")
+        repo_url = f"https://github.com/{it.repo}"
         lines.append(
-            f"## {idx}. [{it.repo} ★{it.stars}] #{it.pr_number} {it.pr_title}"
+            f"## {idx}. [{it.repo}]({repo_url}) (★{it.stars}) — [#{it.pr_number}]({it.pr_url}) {it.pr_title}"
         )
         lines.append(
-            f"- **PR**: {it.pr_url} | **Merged**: `{it.merged_at[:10]}` | "
+            f"- **Merged**: `{it.merged_at[:10]}` | "
             f"**Diff**: `{it.changed_files} files (+{it.additions}/-{it.deletions})` | "
             f"**Reactions**: `{it.reactions}`"
         )
         if it.linked_issues:
-            iss_str = "; ".join(f"#{i['number']} {i['title']} ({i['url']})" for i in it.linked_issues[:2])
+            iss_str = "; ".join(f"[#{i['number']}]({i['url']}) {i['title']}" for i in it.linked_issues[:2])
             lines.append(f"- **Linked Issue**: {iss_str}")
         if it.summary:
             lines.append(f"- **PR Summary**: {it.summary}")
@@ -1308,8 +1431,22 @@ def detect_query_syntax_warnings(effective_query: str) -> list[str]:
 
 def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[EvidenceItem]]:
     t0 = time.perf_counter()
+    if not (1 <= args.top <= 50):
+        raise ValueError("--top must be between 1 and 50.")
+    if args.candidates is not None and not (1 <= args.candidates <= 50):
+        raise ValueError("--candidates must be between 1 and 50.")
+    if args.max_diff_lines < 0:
+        raise ValueError("--max-diff-lines must be >= 0.")
+    if args.min_stars is not None and args.min_stars < 0:
+        raise ValueError("--min-stars must be >= 0.")
+
+    repo_filter = normalize_repo_slug(args.repo) if args.repo is not None else None
+    org_filter = normalize_owner_filter(args.org, "--org")
+    if repo_filter and org_filter:
+        raise ValueError("Cannot combine --repo and --org; pass only one.")
+
     since_date = parse_since(args.since)
-    min_stars = args.min_stars if args.min_stars is not None else (0 if (args.repo or args.org) else 100)
+    min_stars = args.min_stars if args.min_stars is not None else (0 if (repo_filter or org_filter) else 100)
     sort_mode = args.sort
     if sort_mode == "auto":
         sort_mode = "relevance"
@@ -1326,7 +1463,7 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
     if not effective_query:
         raise ValueError("Provide a search query or at least one --phrase.")
 
-    is_global = not (args.repo or args.org)
+    is_global = not (repo_filter or org_filter)
     default_pr_candidates = 50 if is_global else 20
     # Global `issue` lane with linked PR refs is the slowest GraphQL call; cap at 25 in dual-lane global mode
     default_issue_candidates = 25 if (is_global and args.kind == "all") else default_pr_candidates
@@ -1334,12 +1471,12 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
     tasks: dict[str, str] = {}
     if args.kind in ("all", "pr"):
         tasks["pr"] = build_search_query(
-            effective_query, "pr", args.repo, args.org, since_date, sort_mode, args.match_in
+            effective_query, "pr", repo_filter, org_filter, since_date, sort_mode, args.match_in
         )
         lane_limits["pr"] = max(10, min(args.candidates if args.candidates is not None else default_pr_candidates, 50))
     if args.kind in ("all", "issue"):
         tasks["issue"] = build_search_query(
-            effective_query, "issue", args.repo, args.org, since_date, sort_mode, args.match_in
+            effective_query, "issue", repo_filter, org_filter, since_date, sort_mode, args.match_in
         )
         lane_limits["issue"] = max(
             10, min(args.candidates if args.candidates is not None else default_issue_candidates, 50)
@@ -1478,11 +1615,22 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
                     source_kind="issue_closed_by_pr",
                 )
 
-    def _run_search_page(cursors: dict[str, str | None]) -> dict[str, dict[str, Any]]:
+    def _is_fatal_lane_error(exc: GhError) -> bool:
+        low = str(exc).lower()
+        return any(
+            pat in low
+            for pat in ("not authenticated", "bad credentials", "http 401", "rate limit", "not found in path")
+        )
+
+    def _run_search_page(
+        cursors: dict[str, str | None], *, allow_all_fail: bool = False
+    ) -> tuple[dict[str, dict[str, Any]], list[str]]:
         out: dict[str, dict[str, Any]] = {}
+        page_warnings: list[str] = []
+        lane_errors: dict[str, GhError] = {}
         active = {k: q for k, q in tasks.items() if k in cursors}
         if not active:
-            return out
+            return out, page_warnings
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(active)) as pool:
             future_map = {
                 kind: pool.submit(
@@ -1495,11 +1643,26 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
                 for kind, q in active.items()
             }
             for kind, fut in future_map.items():
-                out[kind] = fut.result()
-        return out
+                try:
+                    out[kind] = fut.result()
+                except GhError as exc:
+                    if _is_fatal_lane_error(exc):
+                        raise
+                    lane_errors[kind] = exc
+        if lane_errors:
+            if not out and not allow_all_fail:
+                raise next(iter(lane_errors.values()))
+            for kind, exc in lane_errors.items():
+                page_warnings.append(
+                    f"Partial search degradation: `{kind}` lane failed ({exc}); continuing with remaining results"
+                )
+        return out, page_warnings
+
+    warnings: list[str] = detect_query_syntax_warnings(effective_query)
 
     # Page 1
-    page1 = _run_search_page({k: None for k in tasks})
+    page1, p1_warns = _run_search_page({k: None for k in tasks})
+    warnings.extend(p1_warns)
     stats["total_matches"] = sum(int((d or {}).get("issueCount") or 0) for d in page1.values())
     _ingest_page(page1, rank_offsets={"pr": 0, "issue": 0})
 
@@ -1511,7 +1674,8 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
             if pi.get("hasNextPage") and pi.get("endCursor"):
                 next_cursors[kind] = pi["endCursor"]
         if next_cursors:
-            page2 = _run_search_page(next_cursors)
+            page2, p2_warns = _run_search_page(next_cursors, allow_all_fail=True)
+            warnings.extend(p2_warns)
             _ingest_page(page2, rank_offsets=lane_limits)
 
     items = list(by_pr_key.values())
@@ -1525,7 +1689,6 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
     top_items = items[: args.top]
 
     # 3. Enrich top N using a single bounded pool (max 8 concurrent gh subprocesses)
-    warnings: list[str] = detect_query_syntax_warnings(effective_query)
     if top_items:
         warnings.extend(
             enrich_items_bounded(
@@ -1545,8 +1708,8 @@ def search_evidence(args: argparse.Namespace) -> tuple[dict[str, Any], list[Evid
     meta = {
         "mode": "prs",
         "query": effective_query,
-        "repo": args.repo,
-        "org": args.org,
+        "repo": repo_filter,
+        "org": org_filter,
         "kind": args.kind,
         "sort": sort_mode,
         "min_stars": min_stars,
@@ -1599,6 +1762,22 @@ query EnrichRepo($owner: String!, $name: String!) {
     owner { __typename }
     openIssues: issues(states: OPEN) { totalCount }
     openPRs: pullRequests(states: OPEN) { totalCount }
+    defaultBranchRef {
+      target {
+        ... on Commit {
+          history(first: 5) {
+            nodes {
+              committedDate
+              messageHeadline
+              author {
+                name
+                user { __typename login }
+              }
+            }
+          }
+        }
+      }
+    }
     rootTree: object(expression: "HEAD:") {
       ... on Tree {
         entries {
@@ -1623,13 +1802,62 @@ query EnrichRepo($owner: String!, $name: String!) {
       publishedAt
       description
     }
-    pullRequests(states: MERGED, first: 15, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(states: MERGED, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
         number
         title
         url
         mergedAt
-        author { login }
+        author { __typename login }
+      }
+    }
+  }
+}
+"""
+
+REPO_ENRICH_NO_README_GRAPHQL = """
+query EnrichRepoCompact($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    owner { __typename }
+    openIssues: issues(states: OPEN) { totalCount }
+    openPRs: pullRequests(states: OPEN) { totalCount }
+    defaultBranchRef {
+      target {
+        ... on Commit {
+          history(first: 5) {
+            nodes {
+              committedDate
+              messageHeadline
+              author {
+                name
+                user { __typename login }
+              }
+            }
+          }
+        }
+      }
+    }
+    rootTree: object(expression: "HEAD:") {
+      ... on Tree {
+        entries {
+          name
+          type
+        }
+      }
+    }
+    latestRelease {
+      tagName
+      name
+      publishedAt
+      description
+    }
+    pullRequests(states: MERGED, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        url
+        mergedAt
+        author { __typename login }
       }
     }
   }
@@ -1737,13 +1965,39 @@ def is_list_or_book_repo(repo: str, description: str, topics: list[str] | None =
     return any(pat in desc_low for pat in LIST_DESC_PATTERNS)
 
 
+_README_LANG_NAV_RE = re.compile(
+    r"^(?:english|中文|简体中文|繁體中文|中文文档|日本語|한국어|français|español|deutsch|português|русский|türkçe)"
+    r"(?:\s*[\|/·•]\s*(?:english|中文|简体中文|繁體中文|中文文档|日本語|한국어|français|español|deutsch|português|русский|türkçe|docs|documentation|changelog|blog|website|discord|github))+$",
+    re.IGNORECASE,
+)
+
+
+def _is_readme_nav_line(s: str) -> bool:
+    """Detect short badge/nav/language-switcher lines that crowd README extracts."""
+    if _README_LANG_NAV_RE.match(s):
+        return True
+    if len(s) <= 45 and s.endswith(("·", "•", "|", "/")):
+        return True
+    for sep in ("·", "•"):
+        if s.count(sep) >= 3:
+            segs = [seg.strip() for seg in s.split(sep) if seg.strip()]
+            if segs and (sum(len(seg) for seg in segs) / len(segs)) < 18:
+                return True
+    if s.count(" | ") >= 2:
+        segs = [seg.strip() for seg in s.split(" | ") if seg.strip()]
+        if segs and (sum(len(seg) for seg in segs) / len(segs)) < 16:
+            return True
+    return False
+
+
 def clean_readme(text: str | None, max_chars: int = 650) -> str:
-    """Extract substantive README prose, skipping badges, HTML tags, images, and TOC clutter."""
+    """Extract substantive README prose, skipping badges, HTML tags, images, and nav clutter."""
     if not text:
         return ""
-    # Strip HTML comments and HTML tags
+    # Strip HTML comments and HTML tags, then decode HTML entities (&nbsp;, &middot;, &amp;, ...)
     stripped = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
     stripped = re.sub(r"<[^>]+>", " ", stripped)
+    stripped = html.unescape(stripped).replace("\xa0", " ")
     out_lines: list[str] = []
     in_code_fence = False
     for raw_line in stripped.splitlines():
@@ -1761,12 +2015,12 @@ def clean_readme(text: str | None, max_chars: int = 650) -> str:
         # Skip badge lines, image links, pure divider lines, and markdown table borders
         if s.startswith(("![", "[![", "---", "===", "|")):
             continue
-        if re.fullmatch(r"[\-\*\=\_\s\|:]+", s):
+        if re.fullmatch(r"[\-\*\=\_\s\|:·•/]+", s):
             continue
         # Collapse markdown links [label](url) -> label
         s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
         s = re.sub(r"\s+", " ", s).strip()
-        if len(s) < 8:
+        if len(s) < 8 or _is_readme_nav_line(s):
             continue
         out_lines.append(s)
         if sum(len(x) for x in out_lines) >= max_chars + 120:
@@ -1778,9 +2032,27 @@ def clean_readme(text: str | None, max_chars: int = 650) -> str:
 
 
 MAINTENANCE_PR_EXTRA_RE = re.compile(
-    r"^(?:deps|ci|build|chore|style|revert)(?:\([^)]*\))?!?:\s*|^revert\s+[\"']|\b(?:typo|sponsor|badge|readme)\b",
+    r"^(?:deps|ci|build|chore|style|revert|release)(?:\([^)]*\))?!?:\s*|^revert\s+[\"']|^release\s+(?:v?\d|[a-z0-9._-]+\s+v?\d)|\b(?:typo|sponsor|badge|readme)\b",
     re.IGNORECASE,
 )
+
+
+_UTC = dt.timezone(dt.timedelta(0))
+
+
+def _parse_iso_timestamp(ts: str | None) -> dt.datetime | None:
+    if not ts:
+        return None
+    s = ts.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=_UTC)
+    return parsed.astimezone(_UTC)
 
 
 def _is_maintenance_only_pr(title: str) -> bool:
@@ -1797,8 +2069,9 @@ def _assess_repo_activity(
     substantive_recent_prs: int,
     total_non_bot_prs: int,
     today: dt.date | None = None,
+    substantive_recent_commits: int = 0,
 ) -> str:
-    """Flag older repos that coast on legacy stars with no substantive code PRs or releases in 180d."""
+    """Flag older repos that coast on legacy stars with no substantive code PRs, releases, or direct commits in 180d."""
     now = today or dt.date.today()
     cutoff = (now - dt.timedelta(days=180)).isoformat()
     if created_at and created_at >= cutoff:
@@ -1807,20 +2080,23 @@ def _assess_repo_activity(
         return "active"
     if latest_release and (latest_release.get("date") or "") >= cutoff:
         return "active"
+    if substantive_recent_commits > 0:
+        return "active"
     return "maintenance_only" if total_non_bot_prs > 0 else "stale_code"
 
 
-def _fetch_repo_enrichment(item: RepoItem) -> str | None:
+def _fetch_repo_enrichment(item: RepoItem, *, no_readme: bool = False) -> str | None:
     if "/" not in item.repo:
         return None
     owner, name = item.repo.split("/", 1)
+    gql = REPO_ENRICH_NO_README_GRAPHQL if no_readme else REPO_ENRICH_GRAPHQL
     try:
         res = run_gh(
             [
                 "api",
                 "graphql",
                 "-f",
-                f"query={REPO_ENRICH_GRAPHQL}",
+                f"query={gql}",
                 "-f",
                 f"owner={owner}",
                 "-f",
@@ -1854,13 +2130,16 @@ def _fetch_repo_enrichment(item: RepoItem) -> str | None:
     files = manifest_files + other_files
     item.root_entries = (dirs[:9] + files[:6])[:15]
 
-    # README excerpt
-    readme_text = (
-        (repo_data.get("readmeUpper") or {}).get("text")
-        or (repo_data.get("readmeLower") or {}).get("text")
-        or ""
-    )
-    item.readme_excerpt = clean_readme(readme_text, max_chars=650)
+    # README excerpt (omitted when --no-readme is set)
+    if no_readme:
+        item.readme_excerpt = ""
+    else:
+        readme_text = (
+            (repo_data.get("readmeUpper") or {}).get("text")
+            or (repo_data.get("readmeLower") or {}).get("text")
+            or ""
+        )
+        item.readme_excerpt = clean_readme(readme_text, max_chars=650)
 
     # Latest release
     rel = repo_data.get("latestRelease")
@@ -1871,22 +2150,26 @@ def _fetch_repo_enrichment(item: RepoItem) -> str | None:
             "summary": clean_text(rel.get("description"), max_chars=180),
         }
 
-    # Recent non-bot merged PRs (ordered by UPDATED_AT DESC; prefer substantive PRs over deps/release chores)
-    prs_raw = (repo_data.get("pullRequests") or {}).get("nodes") or []
+    # Recent non-bot merged PRs: sort client-side by true mergedAt DESC (GraphQL only supports UPDATED_AT)
+    prs_raw = [p for p in ((repo_data.get("pullRequests") or {}).get("nodes") or []) if p and p.get("url")]
+    prs_raw.sort(key=lambda p: p.get("mergedAt") or "", reverse=True)
     cutoff_180d = (dt.date.today() - dt.timedelta(days=180)).isoformat()
     recent: list[dict[str, str]] = []
     fallback_chores: list[dict[str, str]] = []
     total_non_bot_prs = 0
     substantive_recent_prs = 0
+    latest_non_bot_pr_ts: dt.datetime | None = None
     for pr in prs_raw:
-        if not pr or not pr.get("url"):
-            continue
-        author = (pr.get("author") or {}).get("login")
-        if is_bot(author):
+        author_obj = pr.get("author") or {}
+        if is_bot(author_obj.get("login"), author_obj.get("__typename")):
             continue
         total_non_bot_prs += 1
         title = pr.get("title") or ""
-        merged_day = (pr.get("mergedAt") or "")[:10]
+        merged_raw = pr.get("mergedAt") or ""
+        merged_day = merged_raw[:10]
+        merged_dt = _parse_iso_timestamp(merged_raw)
+        if merged_dt is not None and (latest_non_bot_pr_ts is None or merged_dt > latest_non_bot_pr_ts):
+            latest_non_bot_pr_ts = merged_dt
         if merged_day >= cutoff_180d and not _is_maintenance_only_pr(title):
             substantive_recent_prs += 1
         entry = {
@@ -1903,8 +2186,44 @@ def _fetch_repo_enrichment(item: RepoItem) -> str | None:
     if len(recent) < 3 and fallback_chores:
         recent.extend(fallback_chores[: 3 - len(recent)])
     item.recent_prs = recent
+
+    # Direct-push activity check on default branch so active solo repos without PRs aren't flagged [stale-code]
+    commit_nodes = (
+        (((repo_data.get("defaultBranchRef") or {}).get("target") or {}).get("history") or {}).get("nodes") or []
+    )
+    substantive_recent_commits = 0
+    for c in commit_nodes:
+        if not c:
+            continue
+        c_raw = c.get("committedDate") or ""
+        c_day = c_raw[:10]
+        if c_day < cutoff_180d:
+            continue
+        c_author = c.get("author") or {}
+        c_user = c_author.get("user")
+        if c_user:
+            if is_bot(c_user.get("login"), c_user.get("__typename")):
+                continue
+        else:
+            c_name = (c_author.get("name") or "").strip()
+            if c_name and is_bot(c_name):
+                continue
+        headline = (c.get("messageHeadline") or "").strip()
+        if not headline or _is_maintenance_only_pr(headline):
+            continue
+        c_dt = _parse_iso_timestamp(c_raw)
+        is_newer_than_pr = (
+            c_dt is not None and latest_non_bot_pr_ts is not None and c_dt > latest_non_bot_pr_ts
+        )
+        if total_non_bot_prs == 0 or is_newer_than_pr:
+            substantive_recent_commits += 1
+
     item.activity_flag = _assess_repo_activity(
-        item.created_at, item.latest_release, substantive_recent_prs, total_non_bot_prs
+        item.created_at,
+        item.latest_release,
+        substantive_recent_prs,
+        total_non_bot_prs,
+        substantive_recent_commits=substantive_recent_commits,
     )
     return None
 
@@ -1939,11 +2258,16 @@ def compute_repo_score(item: RepoItem) -> float:
 
 def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoItem]]:
     t0 = time.perf_counter()
+    if not (1 <= args.top <= 40):
+        raise ValueError("--top must be between 1 and 40.")
+    if not (1 <= args.candidates <= 40):
+        raise ValueError("--candidates must be between 1 and 40.")
+
     since_raw = args.since
     since_date = None if (since_raw and since_raw.strip().lower() == "all") else parse_since(since_raw)
     created_date = parse_since(args.created_since)
-    org_filter = (getattr(args, "org", None) or "").strip().lstrip("@") or None
-    user_filter = (getattr(args, "user", None) or "").strip().lstrip("@") or None
+    org_filter = normalize_owner_filter(getattr(args, "org", None), "--org")
+    user_filter = normalize_owner_filter(getattr(args, "user", None), "--user")
     if org_filter and user_filter:
         raise ValueError("Cannot combine --user and --org; pass only one.")
 
@@ -1981,8 +2305,10 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
         q_tokens.append(f"pushed:>={since_date}")
     if created_date:
         q_tokens.append(f"created:>={created_date}")
-    if args.lang:
-        q_tokens.append(f"language:{args.lang}")
+    lang_clean = (args.lang or "").strip().strip('"') or None
+    if lang_clean:
+        lang_tok = f'"{lang_clean}"' if any(ch.isspace() for ch in lang_clean) else lang_clean
+        q_tokens.append(f"language:{lang_tok}")
     if org_filter:
         q_tokens.append(f"org:{org_filter}")
     elif user_filter:
@@ -1997,7 +2323,7 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
         q_tokens.append(sort_map[args.sort])
 
     search_q = " ".join(q_tokens)
-    fetch_limit = max(10, min(args.candidates, 40))
+    fetch_limit = max(10, min(max(args.candidates, args.top), 40))
 
     stats = {
         "candidates": 0,
@@ -2064,10 +2390,14 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
         items.sort(key=lambda it: it.search_rank)
         enrich_pool = items[: args.top]
 
+    no_readme = bool(getattr(args, "no_readme", False))
     warnings: list[str] = detect_query_syntax_warnings(effective_query)
     if enrich_pool:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(enrich_pool))) as pool:
-            futs = [pool.submit(_fetch_repo_enrichment, it) for it in enrich_pool]
+            if no_readme:
+                futs = [pool.submit(_fetch_repo_enrichment, it, no_readme=True) for it in enrich_pool]
+            else:
+                futs = [pool.submit(_fetch_repo_enrichment, it) for it in enrich_pool]
             for fut in futs:
                 warn = fut.result()
                 if warn:
@@ -2087,7 +2417,7 @@ def search_repos(args: argparse.Namespace) -> tuple[dict[str, Any], list[RepoIte
         "query": effective_query,
         "org": org_filter,
         "user": user_filter,
-        "lang": args.lang,
+        "lang": lang_clean,
         "sort": args.sort,
         "min_stars": min_stars,
         "max_stars": max_stars,
@@ -2324,6 +2654,11 @@ def _add_repos_args(p: argparse.ArgumentParser) -> None:
         help="Include awesome-lists, paper catalogs, and book repos (filtered out by default)",
     )
     p.add_argument(
+        "--no-readme",
+        action="store_true",
+        help="Skip fetching/rendering README extracts (lowest tokens for wide candidate scans)",
+    )
+    p.add_argument(
         "--format",
         choices=("md", "json"),
         default="md",
@@ -2351,8 +2686,30 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+_SUBCOMMAND_TYPOS = {
+    "repo": "repos",
+    "repository": "repos",
+    "repositories": "repos",
+    "pr": "prs",
+    "pull": "prs",
+    "pulls": "prs",
+    "issue": "prs",
+    "issues": "prs",
+    "search": "repos` or `prs",
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0].lower() in _SUBCOMMAND_TYPOS:
+        bad = raw_argv[0]
+        hint = _SUBCOMMAND_TYPOS[bad.lower()]
+        print(
+            f"Error: Unknown subcommand '{bad}'. Did you mean `{hint}`? "
+            f"(Pass `prs {bad} ...` explicitly if searching PRs for the literal keyword '{bad}'.)",
+            file=sys.stderr,
+        )
+        return 2
     # Default to `prs` mode when user omits subcommand (backward compatible)
     if raw_argv and raw_argv[0] not in ("repos", "prs", "-h", "--help"):
         raw_argv = ["prs", *raw_argv]

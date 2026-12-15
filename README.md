@@ -83,42 +83,42 @@ npx skills add xqnode/gh-evidence -g
 
 ## Real Examples
 
-### 1. `repos` Mode — Mature Python Browser Agent Landscape (`5.87s`, `~2,696 tokens` for Top 5)
+### 1. `repos` Mode — Mature Python Agentic RAG Landscape (`5.8s`, `~2.7k tokens` for Top 5; `~2.1k` with `--no-readme`)
 
 ```bash
-python gh_evidence.py repos "browser agent" --lang Python --since 6m --top 5
+python gh_evidence.py repos "agentic rag" --lang Python --since 6m --top 5
 ```
 
 Excerpt from actual CLI output:
 
 ```markdown
-# GitHub Repo Analysis: `browser agent` (global ★>=100 | pushed>=2026-06-09 | lang:Python)
-- **Stats**: 5 engineering repos returned in 5738ms (candidates: 25 / 76 total, filtered: 1 awesome/lists/books, 0 archived/fork/empty)
+# GitHub Repo Analysis: `agentic rag` (global ★>=100 | pushed>=2026-06-18 | lang:Python)
+- **Stats**: 5 engineering repos returned in 5739ms (candidates: 25 / 236 total, filtered: 4 awesome/lists/books, 0 archived/fork/empty)
 
-## 1. [browser-use/browser-use ★122876 | ⑂13767 | Python | MIT]
-- **Repo**: https://github.com/browser-use/browser-use | **Created**: `2024-10-31` | **Last Push**: `2026-12-06`
-- **Pitch**: Browser Use: open source browser agent infrastructure
-- **Root Layout**: `bin/`, `browser_use/`, `docker/`, `examples/`, `scripts/`, `skills/`, `static/`, `tests/`, `Dockerfile`, `pyproject.toml`, ...
-- **Latest Release**: `1.0.11` (2026-12-02) — Use browser-harness 0.1.14: captcha in CLI and MCP...
+## 1. [volcengine/OpenViking](https://github.com/volcengine/OpenViking) (★43662 | ⑂3690 | Org | Python | AGPL-3.0)
+- **Created**: `2026-01-05` | **Last Push**: `2026-12-14` | **Open**: 586 issues / 1315 PRs | **Topics**: `context-database, agentic-rag, agent-memory, self-evolving, agent-plugins, dsh-plugin`
+- **Pitch**: Self-evolving Context Database for AI Agents. Unify Agent Memory, Knowledge RAG and Skills.
+- **Root Layout**: `agent-plugins/`, `benchmark/`, `bot/`, `crates/`, `deploy/`, `docs/`, `examples/`, `frontend/`, `integrations/`, `Cargo.toml`, `Dockerfile`, `Makefile`, `docker-compose.yml`, `pyproject.toml`, `setup.py`
+- **Latest Release**: `v0.5.9` (2026-12-14) — ...
 - **Recent Merged PRs**:
-  - `#6624` (2026-12-06): 0.13.x: scrub Browser Use keys, CDP tokens, webhook secrets and JWTs from every telemetry event
+  - [#9353](https://github.com/volcengine/OpenViking/pull/9353) (2026-12-14): feat(superagent): resume fresh sessions from SQLite and switch OpenViking from now on
 ```
 
-### 2. `prs` Mode — Single-Repo Bugfix Drill-Down (`8.65s`, `~3.0k tokens` for Top 5)
+### 2. `prs` Mode — Single-Repo Bugfix Drill-Down (`6.9s`, `~4.1k tokens` for Top 5 with diffs)
 
 ```bash
 python gh_evidence.py prs mcp tool --repo pydantic/pydantic-ai --top 5
 ```
 
-Excerpt showing change-centered diff extraction (skips irrelevant headers and jumps straight to the core `+/-` fix):
+Excerpt showing source-first file prioritization and change-centered diff extraction (demotes tests/generated files, skips leading imports, and jumps straight to the core `+/-` fix):
 
 ````markdown
 # GitHub Evidence: `mcp tool` (pydantic/pydantic-ai)
-- **Stats**: 5 verified results returned in 8519ms (candidates: 40 / 472 total, filtered: 0 low-star, 0 unmerged/not-planned/duplicate, 0 empty-diff)
+- **Stats**: 5 verified results returned in 6766ms (candidates: 40 / 544 total, filtered: 0 low-star, 0 unmerged/not-planned/duplicate, 0 empty-diff)
 
-## 1. [pydantic/pydantic-ai ★21553] #14563 Fix `MCPToolset` caching a stale tool list when `tools/list_changed` arrives mid-listing
-- **PR**: https://github.com/pydantic/pydantic-ai/pull/14563 | **Merged**: `2026-11-27` | **Diff**: `2 files (+66/-2)`
-- **Linked Issue**: #14553 [P2] `MCPToolset` caches a stale tool list when `tools/list_changed` arrives while `tools/list` is in flight
+## 4. [pydantic/pydantic-ai](https://github.com/pydantic/pydantic-ai) (★21701) — [#14563](https://github.com/pydantic/pydantic-ai/pull/14563) Fix `MCPToolset` caching a stale tool list when `tools/list_changed` arrives mid-listing
+- **Merged**: `2026-11-27` | **Diff**: `2 files (+66/-2)` | **Reactions**: `0`
+- **Linked Issue**: [#14553](https://github.com/pydantic/pydantic-ai/issues/14553) [P2] `MCPToolset` caches a stale tool list when `tools/list_changed` arrives while `tools/list` is in flight
 - **Key Files**: `pydantic_ai_slim/pydantic_ai/mcp.py` (+7/-1), `tests/test_mcp.py` (+59/-1)
 ```diff
 # pydantic_ai_slim/pydantic_ai/mcp.py (modified)
@@ -144,7 +144,7 @@ Excerpt showing change-centered diff extraction (skips irrelevant headers and ju
 | **Tool calls per question** | 5–10+ chained commands | 0 | **1–2 calls max** (hard skill ceiling) |
 | **Noise filtering** | Full of `awesome-*` lists, unmerged PRs, bot comments, lockfiles | N/A | **Built-in**: filters lists/anthologies, unmerged/not-planned issues, bots/commands, lockfiles, and demotes `docs:`/`chore:` PRs |
 | **Diff signal density** | Raw diffs blow up context window | Hallucinated APIs / outdated fixes | **Change-centered diff window** strictly bounded (`<= 30` lines/PR default) |
-| **Token cost (Top 5)** | Often 15k–40k+ tokens | 0 (unverified) | **~2.5k–3.5k tokens** (Markdown or structured JSON) |
+| **Token cost (Top 5)** | Often 15k–40k+ tokens | 0 (unverified) | **~2.0k–4.2k tokens** (`repos` ~2.7k / ~2.1k w/ `--no-readme`; `prs` ~4.0k w/ diffs) |
 | **Runtime dependencies** | Custom scripts / MCP servers | None | **Zero** (Python 3.10+ stdlib + authenticated `gh` CLI) |
 
 ## How It Works
@@ -184,14 +184,14 @@ python gh_evidence.py repos "mcp server" --lang Python --top 3 --format json
 ```
 
 - **Shared flags**: `--phrase` (Windows-safe exact phrase, repeatable), `--org`, `--min-stars` (default `100` globally, `0` with `--repo`/`--org`), `--since` (`YYYY-MM-DD` / `90d` / `6m` / `18m` / `2y`; in `repos` defaults to `6m` and also accepts `all`), `--top` (default `5`), `--sort`, `--format md|json`.
-- **`repos` extras**: `--user`, `--max-stars`, `--created-since`, `--lang`, `--candidates` (default `25`, max `40`), `--include-lists`, `--sort relevance|stars|updated` (explicit `--sort` preserves GitHub order; output includes `User`/`Org` owner type and open issues/PRs load).
-- **`prs` extras**: `--repo`, `--kind all|pr|issue`, `--match-in title-body|title|all`, `--sort auto|relevance|interactions|reactions|updated`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue to balance latency and recall; pass `--candidates 50` to widen the Issue lane; repo/org defaults to `20`), `--max-diff-lines` (default `30`), `--no-diff`.
+- **`repos` extras**: `--user`, `--max-stars`, `--created-since`, `--lang` (auto-quotes multi-word names like `"Jupyter Notebook"`), `--candidates` (default `25`, max `40`), `--include-lists`, `--no-readme` (skips README fetch/render for compact wide sweeps), `--sort relevance|stars|updated` (explicit `--sort` preserves GitHub order; output includes `User`/`Org` owner type, open issues/PRs load, and substantive recent PRs ordered by `mergedAt` DESC from the 20 most recently updated merged PRs, with chores/releases backfilled last).
+- **`prs` extras**: `--repo` (accepts `owner/repo` or full GitHub repo URL), `--kind all|pr|issue` (with graceful partial degradation if one dual-lane query times out), `--match-in title-body|title|all`, `--sort auto|relevance|interactions|reactions|updated`, `--candidates` (global dual-lane defaults to `50` PR / `25` Issue to balance latency and recall; pass `--candidates 50` to widen the Issue lane; repo/org defaults to `20`), `--max-diff-lines` (default `30`), `--no-diff`.
 
 > Backward compatibility: omitting `repos`/`prs` defaults to `prs` mode. On Windows, if you want a global `gh-evidence` shortcut on `PATH`, add a `gh-evidence.cmd` wrapper containing `@echo off` and `python "<path-to-repo>\gh_evidence.py" %*`.
 
 ### Verification & Tests
 
-Run the zero-dependency offline unit test suite (33 tests total: 31 always-on offline tests covering diff truncation/budget invariants, scoring demotion, list/anthology filtering, `--user`/`--max-stars` & owner/open-load fields, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts, plus 2 optional env-gated local install smoke tests):
+Run the zero-dependency offline unit test suite (43 tests total: 41 always-on offline tests covering source-first diff prioritization, added-file header skipping & budget invariants, GraphQL `Bot` filtering & `mergedAt` sorting, direct-push activity detection, dual-lane partial degradation, input normalization/typo guards, `--no-readme` / `--user` / `--max-stars`, pagination backfill, partial-failure warnings, CLI exit codes, and JSON contracts, plus 2 optional env-gated local install smoke tests):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -212,7 +212,7 @@ gh-evidence/
 ├── SKILL.md                     # Agent Skill instructions (/gh-evidence)
 ├── gh_evidence.py               # Zero-dependency dual-mode GitHub search & evidence CLI
 ├── tests/
-│   └── test_gh_evidence.py      # Offline unittest suite (33 tests: 31 offline + 2 env-gated)
+│   └── test_gh_evidence.py      # Offline unittest suite (43 tests: 41 offline + 2 env-gated)
 ├── examples/
 │   └── eval-cases.md            # 5 post-install skill routing & degradation eval cases
 ├── llms.txt                     # Machine-readable index for AI retrieval / RAG

@@ -1141,5 +1141,571 @@ class TestCliAndJsonContract(unittest.TestCase):
         self.assertTrue(any("parenthesized OR" in w for w in meta_p["warnings"]))
 
 
+class TestAuditHardeningRegressions(unittest.TestCase):
+    def test_file_priority_demotes_top_level_tests_and_keeps_source(self) -> None:
+        self.assertEqual(ge.file_priority("tests/durable_exec/mcp_app_scenario.py")[0], 2)
+        self.assertEqual(ge.file_priority("test/setup.ts")[0], 2)
+        self.assertEqual(ge.file_priority("__tests__/helpers.ts")[0], 2)
+        self.assertEqual(ge.file_priority("fixtures/payload.py")[0], 2)
+        self.assertEqual(ge.file_priority("conftest.py")[0], 2)
+        self.assertEqual(ge.file_priority("pydantic_ai_slim/pydantic_ai/mcp.py")[0], 1)
+        self.assertEqual(ge.file_priority("src/testimonial.py")[0], 1)
+
+    def test_is_noise_file_filters_generated_code_but_keeps_dts(self) -> None:
+        for gen in ("sdk/go/wire/wire_gen.go", "api/v1/service.pb.go", "pkg/schema_pb2.py", "src/client.generated.ts", "lib/a.g.dart"):
+            self.assertTrue(ge.is_noise_file(gen), msg=f"expected noise: {gen}")
+        self.assertFalse(ge.is_noise_file("types/index.d.ts"))
+
+    def test_truncate_patch_added_file_skips_docstring_and_imports_to_query_code(self) -> None:
+        patch = (
+            "@@ -0,0 +1,22 @@\n"
+            '+"""Module docstring.\n'
+            "+\n"
+            "+Long explanation line.\n"
+            '+"""\n'
+            "+from __future__ import annotations\n"
+            "+from typing import (\n"
+            "+    Any,\n"
+            "+    Mapping,\n"
+            "+)\n"
+            "+import json\n"
+            "+\n"
+            "+def helper_a():\n"
+            "+    return 1\n"
+            "+\n"
+            "+def build_cache_breakpoint(prompt: str) -> dict[str, Any]:\n"
+            '+    return {"prompt": prompt, "cache_control": {"type": "ephemeral"}}\n'
+            "+\n"
+            "+def helper_b():\n"
+            "+    return 2\n"
+            "+\n"
+            "+def helper_c():\n"
+            "+    return 3"
+        )
+        out = ge.truncate_patch(patch, 7, query_terms=["cache", "breakpoint"])
+        lines = out.splitlines()
+        self.assertLessEqual(len(lines), 7)
+        self.assertIn("build_cache_breakpoint", out)
+        self.assertNotIn("from __future__ import annotations", out)
+
+        out_no_terms = ge.truncate_patch(patch, 7)
+        self.assertLessEqual(len(out_no_terms.splitlines()), 7)
+        self.assertIn("def helper_a():", out_no_terms)
+        self.assertNotIn("from __future__ import annotations", out_no_terms)
+
+    def test_bot_typename_merged_at_sort_and_release_chore_filtering(self) -> None:
+        today = dt.date.today()
+        d_new = (today - dt.timedelta(days=1)).isoformat()
+        d_mid = (today - dt.timedelta(days=3)).isoformat()
+        d_old = (today - dt.timedelta(days=45)).isoformat()
+        item = ge.RepoItem(
+            repo="org/active-lib",
+            url="https://github.com/org/active-lib",
+            description="Active lib",
+            stars=5000,
+            forks=100,
+            language="Python",
+            license_id="MIT",
+            created_at="2024-01-01",
+            pushed_at=d_new,
+        )
+        gql_response = {
+            "data": {
+                "repository": {
+                    "owner": {"__typename": "Organization"},
+                    "openIssues": {"totalCount": 10},
+                    "openPRs": {"totalCount": 2},
+                    "rootTree": {"entries": [{"name": "src", "type": "tree"}, {"name": "pyproject.toml", "type": "blob"}]},
+                    "readmeUpper": {"text": "# Active\nReal library."},
+                    "readmeLower": None,
+                    "latestRelease": None,
+                    "pullRequests": {
+                        "nodes": [
+                            # Older PR bumped to top of UPDATED_AT by a new comment
+                            {
+                                "number": 100,
+                                "title": "fix: older November bug",
+                                "url": "https://github.com/org/active-lib/pull/100",
+                                "mergedAt": f"{d_old}T00:00:00Z",
+                                "author": {"__typename": "User", "login": "alice"},
+                            },
+                            # GraphQL Bot without [bot] suffix in login
+                            {
+                                "number": 202,
+                                "title": "feat: automated profile refresh",
+                                "url": "https://github.com/org/active-lib/pull/202",
+                                "mergedAt": f"{d_new}T12:00:00Z",
+                                "author": {"__typename": "Bot", "login": "langchain-oss-model-profiles"},
+                            },
+                            # Release & infra chore PRs should be deprioritized behind real fixes
+                            {
+                                "number": 201,
+                                "title": "release(core): 1.9.5",
+                                "url": "https://github.com/org/active-lib/pull/201",
+                                "mergedAt": f"{d_new}T11:00:00Z",
+                                "author": {"__typename": "User", "login": "bob"},
+                            },
+                            {
+                                "number": 200,
+                                "title": "chore(infra): remove old workflow",
+                                "url": "https://github.com/org/active-lib/pull/200",
+                                "mergedAt": f"{d_new}T10:00:00Z",
+                                "author": {"__typename": "User", "login": "bob"},
+                            },
+                            {
+                                "number": 199,
+                                "title": "fix(core): preserve reasoning effort levels",
+                                "url": "https://github.com/org/active-lib/pull/199",
+                                "mergedAt": f"{d_mid}T00:00:00Z",
+                                "author": {"__typename": "User", "login": "carol"},
+                            },
+                        ]
+                    },
+                }
+            }
+        }
+        with mock.patch.object(ge, "run_gh", return_value=gql_response):
+            warn = ge._fetch_repo_enrichment(item)
+
+        self.assertIsNone(warn)
+        # Bot #202 dropped; #199 (newer mergedAt) beats #100 (older mergedAt); release #201 backfills slot 3
+        self.assertEqual([p["number"] for p in item.recent_prs], ["199", "100", "201"])
+        self.assertEqual(item.activity_flag, "active")
+
+        # extract_verdicts also drops GraphQL Bot actors lacking [bot] suffix
+        verdicts = ge.extract_verdicts(
+            [
+                {
+                    "author": {"__typename": "Bot", "login": "org-custom-reviewer"},
+                    "authorAssociation": "COLLABORATOR",
+                    "bodyText": "Automated review summary with sufficient length to test bot filter.",
+                    "createdAt": f"{d_new}T00:00:00Z",
+                }
+            ],
+            None,
+        )
+        self.assertEqual(verdicts, [])
+
+    def test_direct_push_solo_repo_stays_active_without_prs(self) -> None:
+        today = dt.date.today()
+        d_recent = (today - dt.timedelta(days=5)).isoformat()
+        d_old = (today - dt.timedelta(days=250)).isoformat()
+        item = ge.RepoItem(
+            repo="solo/helper",
+            url="https://github.com/solo/helper",
+            description="Solo CLI helper",
+            stars=300,
+            forks=10,
+            language="Rust",
+            license_id="MIT",
+            created_at=d_old,
+            pushed_at=d_recent,
+        )
+        gql_active = {
+            "data": {
+                "repository": {
+                    "owner": {"__typename": "User"},
+                    "openIssues": {"totalCount": 1},
+                    "openPRs": {"totalCount": 0},
+                    "defaultBranchRef": {
+                        "target": {
+                            "history": {
+                                "nodes": [
+                                    {
+                                        "committedDate": f"{d_recent}T00:00:00Z",
+                                        "messageHeadline": "fix: support custom proxy port",
+                                        "author": {"name": "solo", "user": {"__typename": "User", "login": "solo"}},
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "rootTree": {"entries": [{"name": "src", "type": "tree"}, {"name": "Cargo.toml", "type": "blob"}]},
+                    "readmeUpper": {"text": "# Helper\nCLI tool."},
+                    "readmeLower": None,
+                    "latestRelease": {"tagName": "v0.1.0", "publishedAt": f"{d_old}T00:00:00Z", "description": ""},
+                    "pullRequests": {"nodes": []},
+                }
+            }
+        }
+        with mock.patch.object(ge, "run_gh", return_value=gql_active):
+            ge._fetch_repo_enrichment(item)
+        self.assertEqual(item.activity_flag, "active")
+
+        # Bot-only or README-only commits do NOT exempt a stale repo
+        item_stale = ge.RepoItem(
+            repo="solo/abandoned",
+            url="https://github.com/solo/abandoned",
+            description="Old tool",
+            stars=300,
+            forks=10,
+            language="Rust",
+            license_id="MIT",
+            created_at=d_old,
+            pushed_at=d_recent,
+        )
+        gql_bot_commit = {
+            "data": {
+                "repository": {
+                    "owner": {"__typename": "User"},
+                    "openIssues": {"totalCount": 1},
+                    "openPRs": {"totalCount": 0},
+                    "defaultBranchRef": {
+                        "target": {
+                            "history": {
+                                "nodes": [
+                                    {
+                                        "committedDate": f"{d_recent}T00:00:00Z",
+                                        "messageHeadline": "Update README badge",
+                                        "author": {"name": "solo", "user": {"__typename": "User", "login": "solo"}},
+                                    },
+                                    {
+                                        "committedDate": f"{d_recent}T00:00:00Z",
+                                        "messageHeadline": "Refresh generated stats",
+                                        "author": {"name": "github-actions[bot]", "user": None},
+                                    },
+                                ]
+                            }
+                        }
+                    },
+                    "rootTree": {"entries": [{"name": "README.md", "type": "blob"}]},
+                    "readmeUpper": {"text": "# Old"},
+                    "readmeLower": None,
+                    "latestRelease": None,
+                    "pullRequests": {"nodes": []},
+                }
+            }
+        }
+        with mock.patch.object(ge, "run_gh", return_value=gql_bot_commit):
+            ge._fetch_repo_enrichment(item_stale)
+        self.assertEqual(item_stale.activity_flag, "stale_code")
+
+    def test_dual_lane_prs_degrades_gracefully_when_issue_lane_times_out(self) -> None:
+        pr_page = {
+            "issueCount": 1,
+            "pageInfo": {"hasNextPage": False, "endCursor": None},
+            "nodes": [
+                {
+                    "number": 42,
+                    "title": "fix(cache): keep cache breakpoint stable",
+                    "url": "https://github.com/org/lib/pull/42",
+                    "merged": True,
+                    "mergedAt": "2026-12-10T00:00:00Z",
+                    "changedFiles": 2,
+                    "additions": 20,
+                    "deletions": 5,
+                    "reactions": {"totalCount": 2},
+                    "repository": {"nameWithOwner": "org/lib", "stargazerCount": 1500},
+                    "closingIssuesReferences": {"nodes": []},
+                }
+            ],
+        }
+
+        def fake_query(graphql: str, search_query: str, limit: int, after: str | None = None):
+            if "SearchPRClosedIssues" in graphql:
+                raise ge.GhError("`gh api graphql` timed out after 20s")
+            return pr_page
+
+        parser = ge.build_parser()
+        args = parser.parse_args(["prs", "--phrase", "prompt caching", "--no-diff"])
+        with (
+            mock.patch.object(ge, "query_graphql", side_effect=fake_query),
+            mock.patch.object(ge, "_fetch_pr_enrichment", return_value=({"bodyText": "Summary", "comments": {"nodes": []}, "reviews": {"nodes": []}}, None)),
+        ):
+            meta, items = ge.search_evidence(args)
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].pr_number, 42)
+        self.assertTrue(any("Partial search degradation: `issue` lane failed" in w for w in meta["warnings"]))
+
+        # Fatal rate-limit error still raises instead of silently degrading
+        def fake_rate_limit(graphql: str, search_query: str, limit: int, after: str | None = None):
+            if "SearchPRClosedIssues" in graphql:
+                raise ge.GhError("GitHub API rate limit hit: 403")
+            return pr_page
+
+        with (
+            mock.patch.object(ge, "query_graphql", side_effect=fake_rate_limit),
+            self.assertRaisesRegex(ge.GhError, "rate limit"),
+        ):
+            ge.search_evidence(args)
+
+    def test_input_normalization_quoting_regex_and_typo_guard(self) -> None:
+        # 1. Typo subcommands exit 2 with actionable hint
+        err_buf = io.StringIO()
+        with redirect_stderr(err_buf):
+            code = ge.main(["repo", "agent"])
+        self.assertEqual(code, 2)
+        self.assertIn("Did you mean `repos`?", err_buf.getvalue())
+
+        # 2. --repo normalizes full GitHub URL and trailing .git/slash
+        self.assertEqual(ge.normalize_repo_slug("https://github.com/pydantic/pydantic-ai/"), "pydantic/pydantic-ai")
+        self.assertEqual(ge.normalize_repo_slug("https://github.com/pydantic/pydantic-ai.git"), "pydantic/pydantic-ai")
+        with self.assertRaises(ValueError):
+            ge.normalize_repo_slug("not-a-valid-slug")
+
+        # 3. match_in does not false-match `plugin:mcp`, but respects explicit `in:comments`
+        q_plugin = ge.build_search_query("plugin:mcp", "pr", "pydantic/pydantic-ai", None, None, "relevance", "title-body")
+        self.assertIn("in:title,body", q_plugin)
+        q_explicit = ge.build_search_query("in:comments mcp", "pr", "pydantic/pydantic-ai", None, None, "relevance", "title-body")
+        self.assertNotIn("in:title,body", q_explicit)
+
+        # 4. --lang with whitespace is quoted; numeric bounds are validated
+        parser = ge.build_parser()
+        empty_repo = {"repositoryCount": 0, "pageInfo": {"hasNextPage": False}, "nodes": []}
+        with mock.patch.object(ge, "query_graphql", return_value=empty_repo):
+            meta, _ = ge.search_repos(parser.parse_args(["repos", "rag", "--lang", "Jupyter Notebook"]))
+        self.assertIn('language:"Jupyter Notebook"', meta["search_query"])
+
+        with self.assertRaisesRegex(ValueError, "--top must be between"):
+            ge.search_repos(parser.parse_args(["repos", "mcp", "--top", "-1"]))
+        with self.assertRaisesRegex(ValueError, "--top must be between"):
+            ge.search_evidence(parser.parse_args(["prs", "mcp", "--top", "0"]))
+        with self.assertRaisesRegex(ValueError, "Duration must be > 0"):
+            ge.parse_since("0d")
+
+    def test_prs_clickable_markdown_links_and_clean_readme_entities_nav(self) -> None:
+        meta = {
+            "query": "prompt caching",
+            "repo": "pydantic/pydantic-ai",
+            "org": None,
+            "min_stars": 0,
+            "since": None,
+            "elapsed_ms": 120,
+            "stats": {
+                "candidates": 5,
+                "total_matches": 10,
+                "filtered_low_stars": 0,
+                "filtered_unmerged_or_not_planned": 0,
+                "filtered_empty_pr": 0,
+            },
+            "warnings": [],
+        }
+        item = ge.EvidenceItem(
+            repo="pydantic/pydantic-ai",
+            stars=21701,
+            pr_number=14563,
+            pr_title="Fix MCPToolset stale tool list",
+            pr_url="https://github.com/pydantic/pydantic-ai/pull/14563",
+            merged_at="2026-11-27T00:00:00Z",
+            changed_files=2,
+            additions=66,
+            deletions=2,
+            reactions=3,
+            summary="Fixes stale cache.",
+            linked_issues=[
+                {
+                    "number": 14553,
+                    "title": "MCPToolset caches stale tools",
+                    "url": "https://github.com/pydantic/pydantic-ai/issues/14553",
+                    "repo": "pydantic/pydantic-ai",
+                }
+            ],
+        )
+        md = ge.format_markdown(meta, [item])
+        self.assertIn(
+            "## 1. [pydantic/pydantic-ai](https://github.com/pydantic/pydantic-ai) (★21701) — "
+            "[#14563](https://github.com/pydantic/pydantic-ai/pull/14563) Fix MCPToolset stale tool list",
+            md,
+        )
+        self.assertNotIn("- **PR**: https://", md)
+        self.assertIn(
+            "- **Linked Issue**: [#14553](https://github.com/pydantic/pydantic-ai/issues/14553) MCPToolset caches stale tools",
+            md,
+        )
+
+        noisy_readme = (
+            "English / 中文 / 日本語\n"
+            "Website · Live Demo · GitHub · Issues · Docs · Blog\n"
+            "&nbsp;Lark &middot;\n"
+            "&nbsp;Discord &middot;\n"
+            "Apache-2.0 &middot; Server &amp; desktop agent runtime for production workflows.\n"
+        )
+        cleaned = ge.clean_readme(noisy_readme)
+        self.assertNotIn("&nbsp;", cleaned)
+        self.assertNotIn("&middot;", cleaned)
+        self.assertNotIn("&amp;", cleaned)
+        self.assertNotIn("Live Demo", cleaned)
+        self.assertNotIn("Lark", cleaned)
+        self.assertIn("Server & desktop agent runtime", cleaned)
+
+    def test_repos_no_readme_uses_compact_query_and_omits_readme(self) -> None:
+        item = ge.RepoItem(
+            repo="owner/demo",
+            url="https://github.com/owner/demo",
+            description="Demo repo",
+            stars=500,
+            forks=20,
+            language="Python",
+            license_id="MIT",
+            created_at="2026-10-01",
+            pushed_at="2026-12-01",
+        )
+        seen_cmds: list[list[str]] = []
+
+        def fake_run_gh(args: list[str], timeout: int = 30, retries: int = 2, retry_timeout: bool = True):
+            seen_cmds.append(args)
+            return {
+                "data": {
+                    "repository": {
+                        "owner": {"__typename": "Organization"},
+                        "openIssues": {"totalCount": 5},
+                        "openPRs": {"totalCount": 1},
+                        "rootTree": {"entries": [{"name": "src", "type": "tree"}]},
+                        "latestRelease": None,
+                        "pullRequests": {"nodes": []},
+                    }
+                }
+            }
+
+        with mock.patch.object(ge, "run_gh", side_effect=fake_run_gh):
+            warn = ge._fetch_repo_enrichment(item, no_readme=True)
+        self.assertIsNone(warn)
+        self.assertEqual(item.readme_excerpt, "")
+        self.assertIn("EnrichRepoCompact", " ".join(seen_cmds[0]))
+        self.assertNotIn("readmeUpper", " ".join(seen_cmds[0]))
+
+    def test_codex_review_regression_cases(self) -> None:
+        # 1. Mixed -/+ cluster preserves deleted line alongside additions
+        mixed_patch = (
+            "@@ -1 +1,8 @@\n"
+            "-return old()\n"
+            "+validate()\n"
+            "+prepare()\n"
+            "+compute()\n"
+            "+cache_result()\n"
+            "+log()\n"
+            "+save()\n"
+            "+flush()\n"
+            "+return result"
+        )
+        out_mixed = ge.truncate_patch(mixed_patch, 7, query_terms=["cache"])
+        self.assertLessEqual(len(out_mixed.splitlines()), 7)
+        self.assertIn("-return old()", out_mixed)
+        self.assertIn("+cache_result()", out_mixed)
+
+        # 2. Tight budgets (2, 3, 4) on addition-only cluster preserve keyword-matching line
+        add_patch = (
+            "@@ -0,0 +1,8 @@\n"
+            "+validate()\n"
+            "+prepare()\n"
+            "+compute()\n"
+            "+cache_result()\n"
+            "+log()\n"
+            "+save()\n"
+            "+flush()\n"
+            "+return result"
+        )
+        for cap in (2, 3, 4):
+            out_tight = ge.truncate_patch(add_patch, cap, query_terms=["cache"])
+            self.assertLessEqual(len(out_tight.splitlines()), cap, msg=f"cap={cap}: {out_tight}")
+            self.assertIn("+cache_result()", out_tight, msg=f"cap={cap}: {out_tight}")
+
+        # 3. HTTP 401 Bad credentials on Page 2 raises GhError (never silently degrades to exit 0)
+        page1_low_star = json.dumps(
+            {
+                "data": {
+                    "search": {
+                        "issueCount": 2,
+                        "pageInfo": {"hasNextPage": True, "endCursor": "CUR1"},
+                        "nodes": [
+                            {
+                                "number": 1,
+                                "title": "low star",
+                                "url": "https://github.com/low/repo/pull/1",
+                                "merged": True,
+                                "mergedAt": "2026-12-01T00:00:00Z",
+                                "changedFiles": 1,
+                                "additions": 2,
+                                "deletions": 1,
+                                "reactions": {"totalCount": 0},
+                                "repository": {"nameWithOwner": "low/repo", "stargazerCount": 5},
+                                "closingIssuesReferences": {"nodes": []},
+                            }
+                        ],
+                    }
+                }
+            }
+        )
+        ok_p1 = subprocess.CompletedProcess(["gh"], 0, stdout=page1_low_star, stderr="")
+        err_401 = subprocess.CompletedProcess(["gh"], 1, stdout="", stderr="gh: Bad credentials (HTTP 401)")
+        parser = ge.build_parser()
+        with (
+            mock.patch.object(ge.subprocess, "run", side_effect=[ok_p1, err_401]),
+            self.assertRaisesRegex(ge.GhError, "not authenticated"),
+        ):
+            ge.search_evidence(parser.parse_args(["prs", "cache", "--kind", "pr", "--no-diff"]))
+
+        # 4. Explicit empty / bare-@ scope flags raise ValueError instead of falling back to global search
+        with self.assertRaises(ValueError):
+            ge.search_evidence(parser.parse_args(["prs", "cache", "--org", "@"]))
+        with self.assertRaises(ValueError):
+            ge.search_evidence(parser.parse_args(["prs", "cache", "--repo", ""]))
+        with self.assertRaises(ValueError):
+            ge.search_repos(parser.parse_args(["repos", "cache", "--user", "@"]))
+
+        # 5. Same-day chore PR at 01:00Z does NOT shadow later direct-push fix commit at 11:00Z,
+        # and verb "Release lock after write" is NOT misclassified as a release-chore.
+        today_str = dt.date.today().isoformat()
+        old_created = (dt.date.today() - dt.timedelta(days=250)).isoformat()
+        item_same_day = ge.RepoItem(
+            repo="org/direct-fix",
+            url="https://github.com/org/direct-fix",
+            description="Direct fix",
+            stars=500,
+            forks=10,
+            language="Rust",
+            license_id="MIT",
+            created_at=old_created,
+            pushed_at=today_str,
+        )
+        gql_same_day = {
+            "data": {
+                "repository": {
+                    "owner": {"__typename": "User"},
+                    "openIssues": {"totalCount": 0},
+                    "openPRs": {"totalCount": 0},
+                    "defaultBranchRef": {
+                        "target": {
+                            "history": {
+                                "nodes": [
+                                    {
+                                        "committedDate": f"{today_str}T11:00:00Z",
+                                        "messageHeadline": "Release lock after write",
+                                        "author": {"name": "dev", "user": {"__typename": "User", "login": "dev"}},
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "rootTree": {"entries": [{"name": "src", "type": "tree"}]},
+                    "readmeUpper": None,
+                    "readmeLower": None,
+                    "latestRelease": None,
+                    "pullRequests": {
+                        "nodes": [
+                            {
+                                "number": 12,
+                                "title": "chore: cleanup",
+                                "url": "https://github.com/org/direct-fix/pull/12",
+                                "mergedAt": f"{today_str}T01:00:00Z",
+                                "author": {"__typename": "User", "login": "dev"},
+                            }
+                        ]
+                    },
+                }
+            }
+        }
+        with mock.patch.object(ge, "run_gh", return_value=gql_same_day):
+            ge._fetch_repo_enrichment(item_same_day)
+        self.assertEqual(item_same_day.activity_flag, "active")
+
+        # 6. CamelCase Java/Swift test files demoted while Testimonial.java stays source
+        self.assertEqual(ge.file_priority("src/TestCache.java")[0], 2)
+        self.assertEqual(ge.file_priority("src/CacheTest.java")[0], 2)
+        self.assertEqual(ge.file_priority("Tests/CacheTests.swift")[0], 2)
+        self.assertEqual(ge.file_priority("src/Testimonial.java")[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
